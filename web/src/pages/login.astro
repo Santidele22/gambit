@@ -1,0 +1,10 @@
+---
+import GambitLayout from '../app/layouts/GambitLayout.astro';
+import { AuthForm } from '../widgets/auth/AuthForm';
+---
+
+<GambitLayout title="Entrar — gambit. · taller de ajedrez">
+	<section class="mx-auto max-w-7xl px-5 py-10 sm:px-8 sm:py-14">
+		<AuthForm client:load />
+	</section>
+</GambitLayout>

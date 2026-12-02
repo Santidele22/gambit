@@ -2,12 +2,15 @@ import { Chess, type Move, type Square } from 'chess.js';
 import {
 	For,
 	Show,
+	createEffect,
 	createMemo,
 	createSignal,
 	onCleanup,
 	onMount,
 	type Component,
 } from 'solid-js';
+import { apiFetch } from '../../shared/api/client';
+import { authUser } from '../../shared/auth/authClient';
 import {
 	ANNOTATION_FILLS,
 	computeArrowGeometry,
@@ -384,6 +387,39 @@ export const ChessGame: Component = () => {
 	});
 
 	const isFinished = createMemo(() => gameResult() !== null);
+	let savedCurrentGame = false;
+
+	createEffect(() => {
+		const result = gameResult();
+		if (!result || savedCurrentGame || !authUser()) return;
+		if (chess.history().length === 0) return;
+		savedCurrentGame = true;
+
+		const pgnResult =
+			result.stamp === 'TABLAS'
+				? '1/2-1/2'
+				: result.playerWon
+					? playerColor() === 'w'
+						? '1-0'
+						: '0-1'
+					: playerColor() === 'w'
+						? '0-1'
+						: '1-0';
+
+		void apiFetch('/games', {
+			method: 'POST',
+			body: JSON.stringify({
+				source: 'gambit',
+				pgn: chess.pgn(),
+				result: pgnResult,
+				playerColor: playerColor(),
+				timeControl: timeControl().label,
+				opponentName: rival().name,
+				opponentElo: rival().elo,
+				playedAt: new Date().toISOString(),
+			}),
+		});
+	});
 
 	const legalTargets = createMemo(() => {
 		const sq = selectedSquare();
@@ -769,6 +805,7 @@ export const ChessGame: Component = () => {
 		setPendingMendedFlag(false);
 		setPendingPromotion(null);
 		setManualEnd(null);
+		savedCurrentGame = false;
 		setWhiteEvalCp(null);
 		setWhiteMateIn(null);
 		setLastBotEvalCp(null);

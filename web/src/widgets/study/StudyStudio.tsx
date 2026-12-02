@@ -2,12 +2,15 @@ import { Chess, type Square } from 'chess.js';
 import {
 	For,
 	Show,
+	createEffect,
 	createMemo,
 	createSignal,
 	onCleanup,
 	onMount,
 	type Component,
 } from 'solid-js';
+import { apiFetch } from '../../shared/api/client';
+import { authUser } from '../../shared/auth/authClient';
 import {
 	ANNOTATION_FILLS,
 	computeArrowGeometry,
@@ -37,6 +40,32 @@ import { ChessPiece } from '../chess/ChessPieces';
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const;
 const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'] as const;
 const SCARS_KEY = 'gambit_scars_v1';
+
+interface ServerScar {
+	id: string;
+	fen: string;
+	bestMoveUci: string;
+	playedMoveUci: string;
+	userNote: string;
+	easeFactor: number;
+	intervalDays: number;
+	reps: number;
+	nextReviewAt: string;
+}
+
+function mapServerScar(s: ServerScar): LocalScar {
+	return {
+		id: s.id,
+		fen: s.fen,
+		bestMoveUci: s.bestMoveUci,
+		playedMoveUci: s.playedMoveUci,
+		note: s.userNote,
+		easeFactor: s.easeFactor,
+		intervalDays: s.intervalDays,
+		reps: s.reps,
+		nextReviewAt: s.nextReviewAt,
+	};
+}
 
 type StudyTab = 'lupa' | 'autopsia' | 'finales' | 'tactica' | 'planes';
 
@@ -96,13 +125,35 @@ export const StudyStudio: Component = () => {
 		}
 	};
 
-	onMount(() => {
+	const loadLocalScars = () => {
 		try {
 			const raw = window.localStorage.getItem(SCARS_KEY);
-			if (raw) setScars(JSON.parse(raw) as LocalScar[]);
+			setScars(raw ? (JSON.parse(raw) as LocalScar[]) : []);
 		} catch {
-			// Ignore storage errors.
+			setScars([]);
 		}
+	};
+
+	createEffect(() => {
+		const user = authUser();
+		if (!user) {
+			loadLocalScars();
+			return;
+		}
+		setScars([]);
+		void (async () => {
+			const res = await apiFetch<ServerScar[]>('/scars');
+			if (authUser()?.id !== user.id) return;
+			if (res.ok && Array.isArray(res.data)) {
+				setScars(res.data.map(mapServerScar));
+			} else {
+				setStatusMsg('No se pudieron cargar las cicatrices de tu cuenta.');
+			}
+		})();
+	});
+
+	onMount(() => {
+		loadLocalScars();
 
 		const onKeyDown = (e: KeyboardEvent) => {
 			const target = e.target as HTMLElement | null;
@@ -227,12 +278,33 @@ export const StudyStudio: Component = () => {
 			}
 		}
 		const currentPly = plyIndex() >= 0 ? plies()[plyIndex()] : null;
+		const note = scarNote().trim() || 'Revisar táctica / amenazas antes de mover.';
+		if (authUser()) {
+			const res = await apiFetch<ServerScar>('/scars', {
+				method: 'POST',
+				body: JSON.stringify({
+					fen,
+					bestMoveUci,
+					playedMoveUci: currentPly?.uci ?? '',
+					userNote: note,
+				}),
+			});
+			if (res.ok && res.data) {
+				setScars([mapServerScar(res.data), ...scars()]);
+				setScarNote('');
+				setStatusMsg('Cicatriz guardada en tu cuenta.');
+			} else {
+				setStatusMsg('No se pudo guardar la cicatriz en tu cuenta.');
+			}
+			return;
+		}
+
 		const newScar: LocalScar = {
 			id: `scar-${Date.now()}`,
 			fen,
 			bestMoveUci,
 			playedMoveUci: currentPly?.uci ?? '',
-			note: scarNote().trim() || 'Revisar táctica / amenazas antes de mover.',
+			note,
 			easeFactor: 2.5,
 			intervalDays: 1,
 			reps: 0,
@@ -240,10 +312,24 @@ export const StudyStudio: Component = () => {
 		};
 		saveScars([newScar, ...scars()]);
 		setScarNote('');
-		setStatusMsg('Cicatriz guardada en tu mazo de repetición espaciada.');
+		setStatusMsg('Cicatriz guardada en tu mazo local (entrá para sincronizar).');
 	};
 
-	const handleReviewScar = (scar: LocalScar, quality: number) => {
+	const handleReviewScar = async (scar: LocalScar, quality: number) => {
+		if (authUser()) {
+			const res = await apiFetch<ServerScar>(`/scars/${encodeURIComponent(scar.id)}/review`, {
+				method: 'PATCH',
+				body: JSON.stringify({ quality }),
+			});
+			if (res.ok && res.data) {
+				const mapped = mapServerScar(res.data);
+				setScars(scars().map((s) => (s.id === scar.id ? mapped : s)));
+				setStatusMsg(`Repaso registrado · próximo repaso en ${mapped.intervalDays} día(s).`);
+			} else {
+				setStatusMsg('No se pudo registrar el repaso en tu cuenta.');
+			}
+			return;
+		}
 		const updated = reviewLocalScar(scar, quality);
 		saveScars(scars().map((s) => (s.id === scar.id ? updated : s)));
 		setStatusMsg(`Repaso registrado · próximo repaso en ${updated.intervalDays} día(s).`);

@@ -7,6 +7,13 @@ import { defineConfig, fontProviders } from 'astro/config';
 
 const apiBaseUrl = process.env.PUBLIC_API_BASE_URL?.replace(/\/+$/, '') ?? '';
 const apiOrigin = /^https?:\/\//i.test(apiBaseUrl) ? new URL(apiBaseUrl).origin : '';
+const neonAuthUrl =
+	process.env.PUBLIC_NEON_AUTH_URL?.replace(/\/+$/, '') ??
+	'https://ep-bold-sea-be5ygxir.neonauth.c-9.us-east-2.aws.neon.tech/neondb/auth';
+const neonAuthOrigin = /^https?:\/\//i.test(neonAuthUrl) ? new URL(neonAuthUrl).origin : '';
+const connectSrc = ["'self'", apiOrigin, neonAuthOrigin, 'https://api.chess.com']
+	.filter(Boolean)
+	.join(' ');
 
 export default defineConfig({
 	site: 'https://gambit.workers.dev',
@@ -17,9 +24,7 @@ export default defineConfig({
 		csp: {
 			directives: [
 				"default-src 'none'",
-				apiOrigin
-					? `connect-src 'self' ${apiOrigin} https://api.chess.com`
-					: "connect-src 'self' https://api.chess.com",
+				`connect-src ${connectSrc}`,
 				"img-src 'self' https: data:",
 				"font-src 'self'",
 				"worker-src 'self'",
