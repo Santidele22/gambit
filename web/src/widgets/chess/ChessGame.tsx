@@ -52,6 +52,7 @@ const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const;
 const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'] as const;
 const SESSION_KEY = 'devlog_chess_session_v1';
 const PLAYER_NAME_KEY = 'devlog_chess_player_name_v1';
+const DEFEATED_RIVALS_KEY = 'gambit_defeated_rivals_v1';
 
 const PIECE_VALUES: Record<PieceType, number> = {
 	p: 1,
@@ -141,6 +142,7 @@ export const ChessGame: Component = () => {
 	const [sideChoice, setSideChoice] = createSignal<SideChoice>('w');
 	const [timeControlId, setTimeControlId] = createSignal<TimeControlId>(DEFAULT_TIME_CONTROL_ID);
 	const [playerName, setPlayerName] = createSignal<string>('');
+	const [defeatedRivals, setDefeatedRivals] = createSignal<string[]>([]);
 	const [session, setSession] = createSignal<SessionRecord>({ wins: 0, losses: 0, draws: 0, games: 0 });
 
 	// Active game state (Phase 2: 3-column table)
@@ -211,6 +213,19 @@ export const ChessGame: Component = () => {
 			saveSessionRecord(next);
 			return next;
 		});
+		if (outcome === 'win') {
+			const beaten = rivalId();
+			setDefeatedRivals((prev) => {
+				if (prev.includes(beaten)) return prev;
+				const next = [...prev, beaten];
+				try {
+					window.localStorage.setItem(DEFEATED_RIVALS_KEY, JSON.stringify(next));
+				} catch {
+					// Ignore storage errors.
+				}
+				return next;
+			});
+		}
 	};
 
 	const startClockTicker = () => {
@@ -272,6 +287,11 @@ export const ChessGame: Component = () => {
 			const savedName = window.localStorage.getItem(PLAYER_NAME_KEY);
 			if (savedName) {
 				setPlayerName(savedName.slice(0, 24));
+			}
+			const savedDefeated = window.localStorage.getItem(DEFEATED_RIVALS_KEY);
+			if (savedDefeated) {
+				const parsed = JSON.parse(savedDefeated);
+				if (Array.isArray(parsed)) setDefeatedRivals(parsed.filter((x) => typeof x === 'string'));
 			}
 		} catch {
 			// Ignore storage failures.
@@ -1148,6 +1168,14 @@ export const ChessGame: Component = () => {
 											<Show when={selected()}>
 												<span class="absolute top-0 left-0 bg-aka px-2 py-0.5 font-mono text-[8.5px] font-semibold tracking-[0.18em] text-[#fdfbf5]">
 													EN MESA
+												</span>
+											</Show>
+											<Show when={!selected() && defeatedRivals().includes(item.id)}>
+												<span
+													class="hanko absolute top-1 left-1 px-1 py-0.5 font-mono text-[8px] font-semibold"
+													title="Rival vencido"
+												>
+													✓
 												</span>
 											</Show>
 											<span class="absolute top-0 right-0 px-1.5 py-1 font-mono text-[9px] text-muted-foreground/65">

@@ -1,0 +1,10 @@
+---
+import GambitLayout from '../app/layouts/GambitLayout.astro';
+import { StudyStudio } from '../widgets/study/StudyStudio';
+---
+
+<GambitLayout title="Estudiar — gambit. · taller de ajedrez">
+	<section class="mx-auto max-w-7xl px-5 py-8 sm:px-8 sm:py-10">
+		<StudyStudio client:load />
+	</section>
+</GambitLayout>

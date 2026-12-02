@@ -17,7 +17,9 @@ export default defineConfig({
 		csp: {
 			directives: [
 				"default-src 'none'",
-				apiOrigin ? `connect-src 'self' ${apiOrigin}` : "connect-src 'self'",
+				apiOrigin
+					? `connect-src 'self' ${apiOrigin} https://api.chess.com`
+					: "connect-src 'self' https://api.chess.com",
 				"img-src 'self' https: data:",
 				"font-src 'self'",
 				"worker-src 'self'",
