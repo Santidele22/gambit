@@ -3,6 +3,9 @@
   "name": "gambit",
   "main": "@astrojs/cloudflare/entrypoints/server",
   "compatibility_date": "2026-10-26",
+  "vars": {
+    "BACKEND_URL": "https://gambit-api-xihd.onrender.com"
+  },
   "observability": {
     "enabled": true
   }
