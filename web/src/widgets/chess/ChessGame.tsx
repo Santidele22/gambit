@@ -38,8 +38,10 @@ import { detectOpeningName, toSpanishSan } from '../../features/chess/openings';
 import {
 	DEFAULT_RIVAL_ID,
 	RIVALS,
+	RIVAL_CATEGORIES,
 	getRivalById,
 	type ChessRival,
+	type RivalCategory,
 	type RivalId,
 } from '../../features/chess/rivals';
 import { playChessSound } from '../../features/chess/sound';
@@ -141,6 +143,7 @@ export const ChessGame: Component = () => {
 	// Screen & setup state (Phase 1: MK selector)
 	const [screen, setScreen] = createSignal<'select' | 'play'>('select');
 	const [rivalId, setRivalId] = createSignal<RivalId>(DEFAULT_RIVAL_ID);
+	const [rivalCategory, setRivalCategory] = createSignal<'all' | RivalCategory>('all');
 	const [hoveredRivalId, setHoveredRivalId] = createSignal<RivalId | null>(null);
 	const [sideChoice, setSideChoice] = createSignal<SideChoice>('w');
 	const [timeControlId, setTimeControlId] = createSignal<TimeControlId>(DEFAULT_TIME_CONTROL_ID);
@@ -185,6 +188,11 @@ export const ChessGame: Component = () => {
 
 	const rival = createMemo<ChessRival>(() => getRivalById(rivalId()));
 	const previewRival = createMemo<ChessRival>(() => getRivalById(hoveredRivalId() ?? rivalId()));
+	const filteredRivals = createMemo(() =>
+		rivalCategory() === 'all'
+			? RIVALS
+			: RIVALS.filter((r) => r.category === rivalCategory()),
+	);
 	const timeControl = createMemo(() => getTimeControlById(timeControlId()));
 	const botColor = createMemo<PieceColor>(() => (playerColor() === 'w' ? 'b' : 'w'));
 	const playerDisplayName = createMemo(() => playerName().trim() || 'Vos');
@@ -1172,19 +1180,56 @@ export const ChessGame: Component = () => {
 						</article>
 					</section>
 
-					{/* Roster grid: 7 rivals */}
+					{/* Roster grid: rivals by category */}
 					<section aria-label="Parrilla de rivales">
 						<div class="flex flex-wrap items-baseline justify-between gap-2">
 							<h2 class="font-mono text-[12px] tracking-[0.26em] text-muted-foreground uppercase">
-								Parrilla · 7 rivales
+								Parrilla · {RIVALS.length} rivales
 							</h2>
 							<span class="font-mono text-[10.5px] text-muted-foreground/80">
 								Pasá el cursor para ver la ficha · click para sentarlo en la mesa
 							</span>
 						</div>
 
-						<div class="mt-3.5 grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-7" role="group">
-							<For each={RIVALS}>
+						<div class="mt-3 flex flex-wrap gap-1.5" role="tablist" aria-label="Categorías de rivales">
+							<button
+								type="button"
+								role="tab"
+								aria-selected={rivalCategory() === 'all'}
+								onClick={() => setRivalCategory('all')}
+								class={`rounded-[3px] border px-2.5 py-1 font-mono text-[10.5px] transition-colors ${
+									rivalCategory() === 'all'
+										? 'border-aka bg-aka text-[#fdfbf5]'
+										: 'border-border bg-card/70 text-muted-foreground hover:border-aka hover:text-foreground'
+								}`}
+							>
+								Todos ({RIVALS.length})
+							</button>
+							<For each={RIVAL_CATEGORIES}>
+								{(cat) => {
+									const count = RIVALS.filter((r) => r.category === cat.id).length;
+									const active = () => rivalCategory() === cat.id;
+									return (
+										<button
+											type="button"
+											role="tab"
+											aria-selected={active()}
+											onClick={() => setRivalCategory(cat.id)}
+											class={`rounded-[3px] border px-2.5 py-1 font-mono text-[10.5px] transition-colors ${
+												active()
+													? 'border-aka bg-aka text-[#fdfbf5]'
+													: 'border-border bg-card/70 text-muted-foreground hover:border-aka hover:text-foreground'
+											}`}
+										>
+											{cat.label} · {cat.eloRange} ({count})
+										</button>
+									);
+								}}
+							</For>
+						</div>
+
+						<div class="mt-3.5 grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-5" role="group">
+							<For each={filteredRivals()}>
 								{(item) => {
 									const selected = () => item.id === rivalId();
 									return (

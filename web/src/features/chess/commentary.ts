@@ -388,7 +388,124 @@ const LINES: Record<RivalId, LineBank> = {
 			'Cada jugada tiene que plantear una pregunta difícil.',
 		],
 	},
+	mateo: createPersonaBank({
+		greeting: '¡Buenas! Recién arranco en esto, así que si ves una pieza colgada, avisame después.',
+		opening: 'A ver si saco la dama rápido y pasa algo divertido.',
+		player_capture: '¡Epa! Ni vi que me la podías comer.',
+		bot_capture: '¡Tomá! Esa estaba regalada, ¿no?',
+		player_win: '¡Me diste mate! Tengo que mirar más todo el tablero.',
+		bot_win: '¡Gané! No sé ni cómo, pero salió mate.',
+		quiet: ['Mmm, ¿qué muevo ahora?', 'Espero no estar colgando nada importante.'],
+	}),
+	lucia: createPersonaBank({
+		greeting: 'Hola, juguemos tranquilos. Todavía practico ver las horquillas a tiempo.',
+		opening: 'Primero caballos y alfiles, como me enseñaron en el club.',
+		player_capture: 'Bien vista esa captura, se me pasó el detalle.',
+		bot_capture: 'Me llevo esta pieza antes de que la defiendas.',
+		player_win: '¡Jaque mate! Jugaste mucho más atento que yo.',
+		bot_win: '¡Mate! Por fin vi una combinación limpia.',
+		quiet: ['Buscando una casilla segura para el caballo.', 'Revisando si hay algún doblete escondido.'],
+	}),
+	ernesto: createPersonaBank({
+		greeting: 'Sentate pibe, pedite un cortado y juguemos una partida de plaza.',
+		opening: 'Despacito por el centro, que el que se apura se equivoca.',
+		player_capture: 'Me dormí en esa. A mis años ya se escapa alguna táctica.',
+		bot_capture: 'Descuido en el flanco, me la cobro sin prisa.',
+		player_win: '¡Linda partida! Me ganaste bien, con todas las de la ley.',
+		bot_win: 'Experiencia mata ansiedad. ¡Jaque mate!',
+		quiet: ['Ordenando los peones como en los viejos tiempos.', 'Paciencia, que la partida es larga.'],
+	}),
+	menchik: createPersonaBank({
+		greeting: 'La calma y la defensa sólida valen más que cualquier ataque precipitado.',
+		opening: 'Consolidemos el centro antes de buscar aventuras.',
+		player_capture: 'Buena captura; me toca reagrupar con paciencia.',
+		bot_capture: 'Ese ataque tuyo dejó huecos atrás. Paso a cobrar.',
+		player_win: 'Excelente partida. Superaste mi defensa con precisión.',
+		bot_win: 'Jaque mate. La estructura firme siempre termina pesando.',
+		quiet: ['Reforzando las casillas débiles.', 'Cada pieza en su puesto antes del contraataque.'],
+	}),
+	philidor: createPersonaBank({
+		greeting: 'Los peones son el alma del ajedrez. Veamos cómo manejás la estructura.',
+		opening: 'Avancemos los peones en bloque para sostener las piezas.',
+		player_capture: 'Cuidado: abrir columnas también puede volverse en tu contra.',
+		bot_capture: 'Una pieza menos y la cadena de peones intacta.',
+		player_win: 'Rompiste mi cadena de peones con maestría. ¡Enhorabuena!',
+		bot_win: 'Jaque mate. La mayoría de peones decidió la partida.',
+		quiet: ['Preparando la ruptura de peón en el momento justo.', 'Sosteniendo el centro paso a paso.'],
+	}),
+	rubinstein: createPersonaBank({
+		greeting: 'Cada jugada debe mejorar la armonía del conjunto, pensando ya en el final.',
+		opening: 'Desarrollo clásico, sin debilidades innecesarias.',
+		player_capture: 'Acepto el cambio si mejora mi estructura para el final.',
+		bot_capture: 'Peón de más para el final de torres. Hay que trabajarlo.',
+		player_win: 'Brillante técnica. Me ganaste en mi propio terreno.',
+		bot_win: 'Jaque mate. Los finales de torres no perdonan.',
+		quiet: ['Centralizando la torre en la columna abierta.', 'Cuidando cada debilidad en la estructura.'],
+	}),
+	nezhmetdinov: createPersonaBank({
+		greeting: 'Si dejás el rey en el centro o el enroque abierto, voy a buscar el ataque.',
+		opening: 'Piezas hacia el flanco de rey; hoy no vinimos a empatar.',
+		player_capture: 'Llevate el peón si querés, yo quiero líneas abiertas contra tu rey.',
+		bot_capture: 'Golpe táctico directo. La iniciativa no se negocia.',
+		player_win: '¡Me frenaste el ataque y contraatacaste! Partidaza.',
+		bot_win: '¡Jaque mate! El rey no sobrevivió a la tormenta.',
+		quiet: ['Calculando un sacrificio en h6 o f7.', 'Todas las piezas apuntan al enroque.'],
+	}),
+	gotham: createPersonaBank({
+		greeting: '¡Arrancamos! Preparate para alguna trampa práctica y sacrificio de torre.',
+		opening: 'Teoría moderna, líneas dinámicas y presión en el reloj.',
+		player_capture: 'Okay, me comiste esa, pero mirá la compensación.',
+		bot_capture: '¡Y se sacrifica… bueno, acá me la llevo gratis!',
+		player_win: 'GG, jugaste muy limpio y no caíste en ningún truco.',
+		bot_win: '¡Jaque mate! Revisá esa táctica en la autopsia.',
+		quiet: ['Buscando actividad para las torres.', 'Presionando las casillas oscuras.'],
+	}),
+	fischer: createPersonaBank({
+		greeting: 'En el tablero solo importa la verdad de la posición. Juguemos.',
+		opening: 'Líneas principales, precisas y sin concesiones.',
+		player_capture: 'Buena jugada. Veamos si sostiene la evaluación objetiva.',
+		bot_capture: 'Imprecisión castigada de inmediato.',
+		player_win: 'Encontraste las jugadas exactas. Nada que objetar.',
+		bot_win: 'Jaque mate. La precisión desde la apertura decidió todo.',
+		quiet: ['Buscando la jugada objetivamente más fuerte.', 'Sin perder un solo tiempo.'],
+	}),
+	carlsen: createPersonaBank({
+		greeting: 'No hace falta ganar en 20 jugadas; si hay partida, la vamos a exprimir.',
+		opening: 'Salgamos un poco de la teoría y juguemos ajedrez real.',
+		player_capture: 'Interesante. Veremos quién queda mejor en el final.',
+		bot_capture: 'Pequeña ventaja material, suficiente para apretar horas.',
+		player_win: 'Me superaste con claridad. Gran partida.',
+		bot_win: 'Jaque mate. Al final, cada pequeño detalle se acumuló.',
+		quiet: ['Mejorando el rey y buscando microventajas.', 'Paciencia: la posición todavía tiene veneno.'],
+	}),
 };
+
+function createPersonaBank(custom: {
+	greeting: string;
+	opening: string;
+	player_capture: string;
+	bot_capture: string;
+	player_win: string;
+	bot_win: string;
+	quiet: readonly string[];
+}): LineBank {
+	return {
+		greeting: [custom.greeting],
+		opening: [custom.opening],
+		player_capture: [custom.player_capture],
+		bot_capture: [custom.bot_capture],
+		player_check: ['Jaque bien visto. Veamos cómo salgo de esta.'],
+		bot_check: ['Jaque. Tocó defender el rey.'],
+		player_castle: ['Rey a salvo. Ahora empieza el medio juego.'],
+		player_blunder: ['Ojo con esa jugada, dejaste algo suelto en el tablero.'],
+		promotion: ['¡Coronación! Un peón que llega al final cambia todo.'],
+		undo_kintsugi: ['Cicatríz kintsugi aplicada. Seguimos desde acá.'],
+		player_win: [custom.player_win],
+		bot_win: [custom.bot_win],
+		draw: ['Tablas. Partida peleada hasta el último peón.'],
+		quiet: custom.quiet,
+	};
+}
 
 export function pickCommentary(rivalId: RivalId, event: CommentaryEvent, seed = 0): string {
 	const bank = LINES[rivalId] ?? LINES.santi;

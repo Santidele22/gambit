@@ -36,7 +36,26 @@ describe('chess rivals roster', () => {
 		expect(santi.elo).toBe(950);
 
 		const ids = RIVALS.map((r) => r.id);
-		expect(ids).toEqual(['santi', 'morphy', 'capablanca', 'tal', 'karpov', 'anand', 'kasparov']);
+		expect(ids).toEqual([
+			'mateo',
+			'lucia',
+			'santi',
+			'ernesto',
+			'morphy',
+			'menchik',
+			'philidor',
+			'rubinstein',
+			'tal',
+			'nezhmetdinov',
+			'karpov',
+			'gotham',
+			'anand',
+			'capablanca',
+			'fischer',
+			'kasparov',
+			'carlsen',
+		]);
+		expect(getRivalById('capablanca').category).toBe('gm');
 
 		for (let i = 1; i < RIVALS.length; i++) {
 			expect(RIVALS[i].elo).toBeGreaterThan(RIVALS[i - 1].elo);
