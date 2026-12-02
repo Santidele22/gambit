@@ -1,0 +1,16 @@
+---
+import GambitLayout from '../app/layouts/GambitLayout.astro';
+import { ChessGame } from '../widgets/chess/ChessGame';
+---
+
+<GambitLayout>
+	<section class="relative overflow-hidden">
+		<div
+			aria-hidden="true"
+			class="pointer-events-none absolute left-1/2 -top-36 h-[460px] w-[820px] -translate-x-1/2 rounded-full bg-aka opacity-[0.09] blur-3xl"
+		></div>
+		<div class="relative mx-auto max-w-7xl px-5 py-8 sm:px-8 sm:py-10">
+			<ChessGame client:load />
+		</div>
+	</section>
+</GambitLayout>

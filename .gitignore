@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.astro/
+.wrangler/
+.neon/
+.env
+.env.local
+.dev.vars
+*.db
+*.sqlite
+*.log
+.DS_Store

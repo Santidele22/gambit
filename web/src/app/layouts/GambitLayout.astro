@@ -1,0 +1,68 @@
+---
+import { Font } from 'astro:assets';
+import ThemeScript from '../../shared/ui/ThemeScript.astro';
+import '../styles/global.css';
+
+interface Props {
+	title?: string;
+	description?: string;
+}
+
+const {
+	title = 'gambit. · taller de ajedrez',
+	description = 'Taller personal de estudio y práctica de ajedrez con Stockfish 19 WASM, autopsia de partidas de Chess.com y repetición espaciada.',
+} = Astro.props;
+---
+
+<!doctype html>
+<html lang="es">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+		<meta name="description" content={description} />
+		<title>{title}</title>
+		<Font cssVariable="--font-shippori" preload />
+		<Font cssVariable="--font-zen" preload />
+		<Font cssVariable="--font-geist-mono" />
+		<ThemeScript />
+	</head>
+	<body class="bg-background font-sans text-foreground antialiased">
+		<div class="flex min-h-dvh flex-col">
+			<header class="border-b border-border/80 bg-background/85 backdrop-blur-sm">
+				<div class="mx-auto flex max-w-7xl items-center justify-between px-5 py-3.5 sm:px-8">
+					<a href="/" class="flex items-center gap-2.5">
+						<span class="hanko size-7 rounded-[4px] font-mono text-[11px] font-semibold">♞</span>
+						<span class="font-mincho text-lg font-semibold tracking-tight">
+							gambit<span class="text-aka">.</span>
+						</span>
+					</a>
+					<button
+						id="gambit-theme-toggle"
+						type="button"
+						class="rounded-[3px] border border-border bg-card px-2.5 py-1 font-mono text-[11px] text-muted-foreground transition-colors hover:border-aka hover:text-aka"
+					>
+						tema
+					</button>
+				</div>
+			</header>
+			<main class="flex-1">
+				<slot />
+			</main>
+		</div>
+		<script>
+			const btn = document.getElementById('gambit-theme-toggle');
+			btn?.addEventListener('click', () => {
+				const root = document.documentElement;
+				const nextDark = !root.classList.contains('dark');
+				root.classList.toggle('dark', nextDark);
+				root.style.colorScheme = nextDark ? 'dark' : 'light';
+				try {
+					localStorage.setItem('santi-theme', nextDark ? 'dark' : 'light');
+				} catch {
+					// Ignore storage errors.
+				}
+			});
+		</script>
+	</body>
+</html>
