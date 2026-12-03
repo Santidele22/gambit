@@ -1,5 +1,3 @@
-import { createAuthClient } from '@neon/auth';
-import { BetterAuthVanillaAdapter } from '@neon/auth/vanilla';
 import { createSignal } from 'solid-js';
 
 export interface AuthUser {
@@ -16,17 +14,25 @@ const neonAuthUrl =
 	(import.meta.env.PUBLIC_NEON_AUTH_URL as string | undefined)?.trim() ||
 	DEFAULT_NEON_AUTH_URL;
 
-const createClient = () =>
-	createAuthClient(neonAuthUrl, { adapter: BetterAuthVanillaAdapter() });
-type NeonAuthClient = ReturnType<typeof createClient>;
-let clientInstance: NeonAuthClient | null = null;
+async function loadNeonAuthClient() {
+	const [{ createAuthClient }, { BetterAuthVanillaAdapter }] = await Promise.all([
+		import('@neon/auth'),
+		import('@neon/auth/vanilla'),
+	]);
+	return createAuthClient(neonAuthUrl, {
+		adapter: BetterAuthVanillaAdapter(),
+	});
+}
 
-function getAuthClient(): NeonAuthClient | null {
+type NeonAuthClient = Awaited<ReturnType<typeof loadNeonAuthClient>>;
+let clientPromise: Promise<NeonAuthClient | null> | null = null;
+
+async function getAuthClient(): Promise<NeonAuthClient | null> {
 	if (typeof window === 'undefined') return null;
-	if (!clientInstance) {
-		clientInstance = createClient();
+	if (!clientPromise) {
+		clientPromise = loadNeonAuthClient();
 	}
-	return clientInstance;
+	return clientPromise;
 }
 
 const [authUser, setAuthUser] = createSignal<AuthUser | null>(null);
@@ -45,7 +51,7 @@ function extractErrorMessage(err: unknown, fallback: string): string {
 }
 
 export async function refreshSession(force = false): Promise<AuthUser | null> {
-	const client = getAuthClient();
+	const client = await getAuthClient();
 	if (!client) return null;
 	if (!force && sessionInitPromise) return sessionInitPromise;
 
@@ -98,7 +104,7 @@ export async function signInWithEmail(
 	email: string,
 	password: string,
 ): Promise<{ error?: string }> {
-	const client = getAuthClient();
+	const client = await getAuthClient();
 	if (!client) return { error: 'Solo disponible en el navegador.' };
 	try {
 		const res = await client.signIn.email({ email, password });
@@ -117,7 +123,7 @@ export async function signUpWithEmail(
 	email: string,
 	password: string,
 ): Promise<{ error?: string }> {
-	const client = getAuthClient();
+	const client = await getAuthClient();
 	if (!client) return { error: 'Solo disponible en el navegador.' };
 	try {
 		const res = await client.signUp.email({ name, email, password });
@@ -132,7 +138,7 @@ export async function signUpWithEmail(
 }
 
 export async function signInWithGoogle(callbackURL = '/'): Promise<{ error?: string }> {
-	const client = getAuthClient();
+	const client = await getAuthClient();
 	if (!client) return { error: 'Solo disponible en el navegador.' };
 	try {
 		const origin = window.location.origin;
@@ -154,7 +160,7 @@ export async function signInWithGoogle(callbackURL = '/'): Promise<{ error?: str
 
 export async function signOutUser(): Promise<void> {
 	cachedJwt = null;
-	const client = getAuthClient();
+	const client = await getAuthClient();
 	try {
 		if (client) await client.signOut();
 	} finally {
