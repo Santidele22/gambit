@@ -34,10 +34,13 @@ import {
 } from '../../features/study/catalog';
 import {
 	mapChessComGames,
+	mapChessComProfile,
 	mapChessComStats,
 	type ChessComGame,
+	type ChessComProfile,
 	type ChessComStats,
 	type RawChessComGame,
+	type RawChessComProfileResponse,
 	type RawChessComStatsResponse,
 } from '../../features/study/chessCom';
 import {
@@ -134,6 +137,7 @@ export const StudyStudio: Component = () => {
 	const [scarNote, setScarNote] = createSignal('');
 	const [chessComUser, setChessComUser] = createSignal('');
 	const [syncStatus, setSyncStatus] = createSignal('');
+	const [chessComProfile, setChessComProfile] = createSignal<ChessComProfile | null>(null);
 	const [chessComStats, setChessComStats] = createSignal<ChessComStats | null>(null);
 	const [chessComGames, setChessComGames] = createSignal<ChessComGame[]>([]);
 	const [chessComLoading, setChessComLoading] = createSignal(false);
@@ -432,11 +436,12 @@ export const StudyStudio: Component = () => {
 		try {
 			const now = new Date();
 			const mm = String(now.getUTCMonth() + 1).padStart(2, '0');
-			const [gamesRes, statsRes] = await Promise.all([
+			const [gamesRes, statsRes, profileRes] = await Promise.all([
 				fetch(
 					`https://api.chess.com/pub/player/${encodeURIComponent(user)}/games/${now.getUTCFullYear()}/${mm}`,
 				),
 				fetch(`https://api.chess.com/pub/player/${encodeURIComponent(user)}/stats`),
+				fetch(`https://api.chess.com/pub/player/${encodeURIComponent(user)}`),
 			]);
 			if (!gamesRes.ok) throw new Error(`HTTP ${gamesRes.status}`);
 			const gamesData = (await gamesRes.json()) as { games?: RawChessComGame[] };
@@ -448,6 +453,13 @@ export const StudyStudio: Component = () => {
 				setChessComStats(mapChessComStats(statsData));
 			} else {
 				setChessComStats(null);
+			}
+
+			if (profileRes.ok) {
+				const profileData = (await profileRes.json()) as RawChessComProfileResponse;
+				setChessComProfile(mapChessComProfile(profileData));
+			} else {
+				setChessComProfile(null);
 			}
 
 			if (mappedGames.length === 0) {
@@ -1003,35 +1015,107 @@ export const StudyStudio: Component = () => {
 								<p class="font-mono text-[11px] text-muted-foreground">{syncStatus()}</p>
 							</Show>
 
-							<Show when={chessComStats()}>
-								{(stats) => (
-									<div class="grid grid-cols-3 gap-2 font-mono text-xs">
-										<For
-											each={[
-												{ label: 'Rápidas', data: stats().rapid },
-												{ label: 'Blitz', data: stats().blitz },
-												{ label: 'Bullet', data: stats().bullet },
-											]}
-										>
-											{(item) => (
-												<div class="rounded-[3px] border border-border bg-background/50 p-2.5">
-													<p class="text-[10px] uppercase text-muted-foreground">{item.label}</p>
-													<Show
-														when={item.data}
-														fallback={<p class="mt-1 text-sm text-muted-foreground">—</p>}
-													>
-														{(d) => (
-															<>
-																<p class="mt-0.5 text-base font-bold text-foreground">{d().rating}</p>
-																<p class="text-[10px] text-muted-foreground">
-																	{d().win}G · {d().draw}E · {d().loss}P
-																</p>
-															</>
-														)}
+							<Show when={chessComProfile()}>
+								{(profile) => (
+									<div class="flex items-center justify-between gap-3 rounded-[3px] border border-border bg-background/50 p-3 font-mono text-xs">
+										<div class="flex min-w-0 items-center gap-3">
+											<Show when={profile().avatar}>
+												{(avatarUrl) => (
+													<img
+														src={avatarUrl()}
+														alt={profile().username}
+														class="size-10 rounded-[3px] border border-border object-cover"
+													/>
+												)}
+											</Show>
+											<div class="min-w-0">
+												<div class="flex items-center gap-1.5">
+													<Show when={profile().title}>
+														<span class="rounded-[2px] bg-aka px-1.5 py-0.5 text-[9.5px] font-bold text-[#fdfbf5]">
+															{profile().title}
+														</span>
+													</Show>
+													<span class="truncate font-semibold text-foreground">{profile().username}</span>
+													<Show when={profile().countryCode}>
+														<span class="rounded-[2px] border border-border px-1 text-[9.5px] text-muted-foreground">
+															{profile().countryCode}
+														</span>
 													</Show>
 												</div>
-											)}
-										</For>
+												<Show when={profile().name}>
+													<p class="truncate text-[10.5px] text-muted-foreground">{profile().name}</p>
+												</Show>
+											</div>
+										</div>
+										<a
+											href={profile().url}
+											target="_blank"
+											rel="noopener noreferrer"
+											class="shrink-0 rounded-[3px] border border-border px-2.5 py-1 text-[10.5px] text-muted-foreground hover:border-aka hover:text-foreground"
+										>
+											Perfil ↗
+										</a>
+									</div>
+								)}
+							</Show>
+
+							<Show when={chessComStats()}>
+								{(stats) => (
+									<div class="space-y-2 font-mono text-xs">
+										<div class="grid grid-cols-3 gap-2">
+											<For
+												each={[
+													{ label: 'Rápidas', data: stats().rapid },
+													{ label: 'Blitz', data: stats().blitz },
+													{ label: 'Bullet', data: stats().bullet },
+												]}
+											>
+												{(item) => (
+													<div class="rounded-[3px] border border-border bg-background/50 p-2.5">
+														<p class="text-[10px] uppercase text-muted-foreground">{item.label}</p>
+														<Show
+															when={item.data}
+															fallback={<p class="mt-1 text-sm text-muted-foreground">—</p>}
+														>
+															{(d) => (
+																<>
+																	<p class="mt-0.5 text-base font-bold text-foreground">{d().rating}</p>
+																	<p class="text-[10px] text-muted-foreground">
+																		{d().win}G · {d().draw}E · {d().loss}P
+																	</p>
+																</>
+															)}
+														</Show>
+													</div>
+												)}
+											</For>
+										</div>
+
+										<Show when={stats().tactics || stats().puzzleRushBest !== undefined}>
+											<div class="grid grid-cols-2 gap-2">
+												<Show when={stats().tactics}>
+													{(tac) => (
+														<div class="rounded-[3px] border border-border bg-background/50 p-2.5">
+															<p class="text-[10px] uppercase text-muted-foreground">Tácticas</p>
+															<p class="mt-0.5 text-sm font-bold text-foreground">
+																{tac().highest ?? tac().current ?? '—'}
+																<Show when={tac().highest}>
+																	<span class="ml-1 text-[10px] font-normal text-muted-foreground">máx</span>
+																</Show>
+															</p>
+														</div>
+													)}
+												</Show>
+												<Show when={stats().puzzleRushBest !== undefined}>
+													<div class="rounded-[3px] border border-border bg-background/50 p-2.5">
+														<p class="text-[10px] uppercase text-muted-foreground">Puzzle Rush</p>
+														<p class="mt-0.5 text-sm font-bold text-foreground">
+															{stats().puzzleRushBest} <span class="text-[10px] font-normal text-muted-foreground">mejor</span>
+														</p>
+													</div>
+												</Show>
+											</div>
+										</Show>
 									</div>
 								)}
 							</Show>
@@ -1071,17 +1155,33 @@ export const StudyStudio: Component = () => {
 																</span>
 															</div>
 															<p class="mt-0.5 text-[10px] text-muted-foreground">
-																{game.playerColor === 'w' ? 'Blancas' : 'Negras'} · {game.timeClass}
-																{game.accuracy !== undefined ? ` · Precisión ${game.accuracy.toFixed(1)}%` : ''}
+																{game.playerColor === 'w' ? 'Blancas' : 'Negras'} · {game.timeClass} · {game.terminationLabel}
+																{game.accuracy !== undefined ? ` · ${game.accuracy.toFixed(1)}%` : ''}
 															</p>
+															<Show when={game.openingName}>
+																<p class="truncate text-[10px] text-muted-foreground/85">{game.openingName}</p>
+															</Show>
 														</div>
-														<button
-															type="button"
-															onClick={() => analyzeChessComGame(game)}
-															class="shrink-0 rounded-[3px] border border-border px-2.5 py-1 text-[10.5px] hover:border-aka hover:text-foreground"
-														>
-															Analizar
-														</button>
+														<div class="flex shrink-0 items-center gap-1.5">
+															<Show when={game.url}>
+																<a
+																	href={game.url}
+																	target="_blank"
+																	rel="noopener noreferrer"
+																	class="rounded-[3px] border border-border px-2 py-1 text-[10.5px] text-muted-foreground hover:border-aka hover:text-foreground"
+																	title="Abrir en Chess.com"
+																>
+																	Ver ↗
+																</a>
+															</Show>
+															<button
+																type="button"
+																onClick={() => analyzeChessComGame(game)}
+																class="rounded-[3px] border border-border px-2.5 py-1 text-[10.5px] hover:border-aka hover:text-foreground"
+															>
+																Analizar
+															</button>
+														</div>
 													</div>
 												);
 											}}

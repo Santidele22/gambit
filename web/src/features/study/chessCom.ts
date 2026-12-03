@@ -6,10 +6,26 @@ export interface RatingSummary {
 	draw: number;
 }
 
+export interface TacticsSummary {
+	highest?: number;
+	current?: number;
+}
+
+export interface ChessComProfile {
+	username: string;
+	name?: string;
+	avatar?: string;
+	title?: string;
+	countryCode?: string;
+	url: string;
+}
+
 export interface ChessComStats {
 	rapid?: RatingSummary;
 	blitz?: RatingSummary;
 	bullet?: RatingSummary;
+	tactics?: TacticsSummary;
+	puzzleRushBest?: number;
 }
 
 export interface ChessComGame {
@@ -24,8 +40,19 @@ export interface ChessComGame {
 	blackRating: number;
 	playerColor: 'w' | 'b';
 	playerResult: 'win' | 'loss' | 'draw';
+	terminationLabel: string;
+	openingName?: string;
 	pgn: string;
 	accuracy?: number;
+}
+
+export interface RawChessComProfileResponse {
+	username?: string;
+	name?: string;
+	avatar?: string;
+	title?: string;
+	country?: string;
+	url?: string;
 }
 
 interface RawStatBlock {
@@ -38,17 +65,39 @@ export interface RawChessComStatsResponse {
 	chess_rapid?: RawStatBlock;
 	chess_blitz?: RawStatBlock;
 	chess_bullet?: RawStatBlock;
+	tactics?: {
+		highest?: { rating?: number };
+		lowest?: { rating?: number };
+		last?: { rating?: number };
+	};
+	puzzle_rush?: {
+		best?: { score?: number };
+	};
 }
 
 export interface RawChessComGame {
 	url?: string;
 	pgn?: string;
+	eco?: string;
 	time_control?: string;
 	time_class?: string;
 	end_time?: number;
 	accuracies?: { white?: number; black?: number };
 	white?: { username?: string; rating?: number; result?: string };
 	black?: { username?: string; rating?: number; result?: string };
+}
+
+export function mapChessComProfile(raw: RawChessComProfileResponse): ChessComProfile | null {
+	if (!raw.username) return null;
+	const countryCode = raw.country ? raw.country.split('/').filter(Boolean).pop() : undefined;
+	return {
+		username: raw.username,
+		name: raw.name,
+		avatar: raw.avatar,
+		title: raw.title,
+		countryCode: countryCode && countryCode.length <= 4 ? countryCode.toUpperCase() : undefined,
+		url: raw.url ?? `https://www.chess.com/member/${encodeURIComponent(raw.username)}`,
+	};
 }
 
 function mapStatBlock(block?: RawStatBlock): RatingSummary | undefined {
@@ -64,10 +113,19 @@ function mapStatBlock(block?: RawStatBlock): RatingSummary | undefined {
 }
 
 export function mapChessComStats(raw: RawChessComStatsResponse): ChessComStats {
+	const tacticsHighest = raw.tactics?.highest?.rating;
+	const tacticsCurrent = raw.tactics?.last?.rating;
+	const tactics: TacticsSummary | undefined =
+		typeof tacticsHighest === 'number' || typeof tacticsCurrent === 'number'
+			? { highest: tacticsHighest, current: tacticsCurrent }
+			: undefined;
+
 	return {
 		rapid: mapStatBlock(raw.chess_rapid),
 		blitz: mapStatBlock(raw.chess_blitz),
 		bullet: mapStatBlock(raw.chess_bullet),
+		tactics,
+		puzzleRushBest: raw.puzzle_rush?.best?.score,
 	};
 }
 
@@ -86,6 +144,41 @@ function classifyChessComResult(result?: string): 'win' | 'loss' | 'draw' {
 	return 'loss';
 }
 
+const TERMINATION_LABELS: Record<string, string> = {
+	checkmated: 'Jaque mate',
+	resigned: 'Por abandono',
+	timeout: 'Por tiempo',
+	abandoned: 'Partida abandonada',
+	agreed: 'Mutuo acuerdo',
+	stalemate: 'Ahogado',
+	repetition: 'Triple repetición',
+	insufficient: 'Material insuficiente',
+	'50move': 'Regla de 50 jugadas',
+	timevsinsufficient: 'Tiempo vs. material insuficiente',
+};
+
+function formatTermination(playerResult: 'win' | 'loss' | 'draw', playerCode?: string, opponentCode?: string): string {
+	const reasonCode = playerResult === 'win' ? opponentCode : playerCode;
+	if (reasonCode && TERMINATION_LABELS[reasonCode]) {
+		return TERMINATION_LABELS[reasonCode];
+	}
+	if (playerResult === 'win') return 'Victoria';
+	if (playerResult === 'draw') return 'Tablas';
+	return 'Derrota';
+}
+
+function extractOpeningFromEco(eco?: string): string | undefined {
+	if (!eco) return undefined;
+	const slug = eco.split('/openings/')[1] ?? eco;
+	const cleaned = slug
+		.split('?')[0]
+		.replace(/-\d+\.\.\..*$/, '')
+		.replace(/-\d+\..*$/, '')
+		.replace(/-/g, ' ')
+		.trim();
+	return cleaned || undefined;
+}
+
 export function mapChessComGames(
 	rawGames: readonly RawChessComGame[],
 	username: string,
@@ -100,6 +193,8 @@ export function mapChessComGames(
 		const blackUser = g.black?.username ?? 'Negras';
 		const isWhite = whiteUser.toLowerCase() === target;
 		const playerSide = isWhite ? g.white : g.black;
+		const opponentSide = isWhite ? g.black : g.white;
+		const playerResult = classifyChessComResult(playerSide?.result);
 
 		mapped.push({
 			id: g.url ?? `cc-${g.end_time ?? i}-${i}`,
@@ -112,7 +207,9 @@ export function mapChessComGames(
 			blackUser,
 			blackRating: g.black?.rating ?? 0,
 			playerColor: isWhite ? 'w' : 'b',
-			playerResult: classifyChessComResult(playerSide?.result),
+			playerResult,
+			terminationLabel: formatTermination(playerResult, playerSide?.result, opponentSide?.result),
+			openingName: extractOpeningFromEco(g.eco),
 			pgn: g.pgn,
 			accuracy: isWhite ? g.accuracies?.white : g.accuracies?.black,
 		});

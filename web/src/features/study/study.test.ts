@@ -7,7 +7,7 @@ import {
 	STRATEGY_DRILLS,
 	TACTIC_DRILLS,
 } from './catalog';
-import { mapChessComGames, mapChessComStats } from './chessCom';
+import { mapChessComGames, mapChessComProfile, mapChessComStats } from './chessCom';
 import {
 	parsePgnMetadata,
 	parsePgnWithClocks,
@@ -93,20 +93,34 @@ describe('study drills catalog integrity', () => {
 		expect(meta.result).toBe('1-0');
 	});
 
-	it('maps Chess.com stats and games in reverse chronological order', () => {
+	it('maps Chess.com profile, stats (including tactics), and games with opening & termination', () => {
+		const profile = mapChessComProfile({
+			username: 'santi',
+			name: 'Santi',
+			country: 'https://api.chess.com/pub/country/AR',
+			avatar: 'https://images.chesscomfiles.com/avatar.jpg',
+		});
+		expect(profile?.countryCode).toBe('AR');
+		expect(profile?.url).toBe('https://www.chess.com/member/santi');
+
 		const stats = mapChessComStats({
 			chess_rapid: { last: { rating: 1120 }, best: { rating: 1180 }, record: { win: 12, loss: 8, draw: 2 } },
 			chess_blitz: { last: { rating: 980 }, record: { win: 5, loss: 7, draw: 0 } },
+			tactics: { highest: { rating: 1650 }, last: { rating: 1580 } },
+			puzzle_rush: { best: { score: 24 } },
 		});
 		expect(stats.rapid).toEqual({ rating: 1120, best: 1180, win: 12, loss: 8, draw: 2 });
 		expect(stats.blitz?.rating).toBe(980);
 		expect(stats.bullet).toBeUndefined();
+		expect(stats.tactics).toEqual({ highest: 1650, current: 1580 });
+		expect(stats.puzzleRushBest).toBe(24);
 
 		const games = mapChessComGames(
 			[
 				{
 					url: 'https://chess.com/game/1',
 					pgn: '1. e4 e5',
+					eco: 'https://www.chess.com/openings/Italian-Game-Giuoco-Piano-4.c3',
 					time_class: 'rapid',
 					end_time: 1000,
 					white: { username: 'Santi', rating: 1100, result: 'win' },
@@ -128,8 +142,11 @@ describe('study drills catalog integrity', () => {
 		expect(games[0].id).toBe('https://chess.com/game/2');
 		expect(games[0].playerColor).toBe('b');
 		expect(games[0].playerResult).toBe('draw');
+		expect(games[0].terminationLabel).toBe('Mutuo acuerdo');
 		expect(games[0].accuracy).toBe(84.1);
 		expect(games[1].playerColor).toBe('w');
 		expect(games[1].playerResult).toBe('win');
+		expect(games[1].terminationLabel).toBe('Jaque mate');
+		expect(games[1].openingName).toBe('Italian Game Giuoco Piano');
 	});
 });
