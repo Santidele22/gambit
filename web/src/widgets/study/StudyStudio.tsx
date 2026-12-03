@@ -173,59 +173,6 @@ export const StudyStudio: Component = () => {
 	let liveSeq = 0;
 
 	const selectedRival = createMemo(() => getRivalById(selectedRivalId()));
-
-	const liveLinesView = createMemo(() => {
-		const fen = boardState().fen;
-		const turn = boardState().turn;
-		return liveRawLines().map((line) => {
-			const formatted = formatEvalFromWhite(line.scoreCp, line.mateIn, turn);
-			const pvSan = formatPvSan(fen, line.pvMoves ?? [line.move], 5);
-			return {
-				multipv: line.multipv,
-				scoreText: formatted.scoreText,
-				whitePct: formatted.whitePct,
-				pvSan,
-				firstMoveUci: line.move,
-			};
-		});
-	});
-
-	const currentReviewedPly = createMemo<PlyReview | null>(() => {
-		const rev = gameReview();
-		const idx = plyIndex();
-		if (!rev || idx < 0) return null;
-		return rev.plies[idx] ?? null;
-	});
-
-	const coachNote = createMemo<BotCoachNote | null>(() => {
-		if (tab() !== 'analisis') return null;
-		const rival = selectedRival();
-		const reviewed = currentReviewedPly();
-		const list = plies();
-		if (reviewed && !sparringActive() && list[reviewed.plyIndex]) {
-			const ply = list[reviewed.plyIndex];
-			return buildBotCoachNote({
-				rival,
-				fenBefore: ply.fenBefore,
-				fenAfter: ply.fenAfter,
-				playedSan: ply.san,
-				bestMoveUci: reviewed.bestMoveUci,
-				lines: reviewed.lines,
-				quality: reviewed.quality,
-				evalDropCp: reviewed.evalDropCp,
-			});
-		}
-		const lines = liveRawLines();
-		if (lines.length === 0) return null;
-		const fen = boardState().fen;
-		return buildBotCoachNote({
-			rival,
-			fenBefore: fen,
-			fenAfter: fen,
-			bestMoveUci: lines[0].move,
-			lines,
-		});
-	});
 	const [scars, setScars] = createSignal<LocalScar[]>([]);
 	const [scarNote, setScarNote] = createSignal('');
 	const [chessComUser, setChessComUser] = createSignal('');
@@ -404,6 +351,59 @@ export const StudyStudio: Component = () => {
 			isCheckmate: chess.isCheckmate(),
 			isDraw: chess.isDraw(),
 		};
+	});
+
+	const liveLinesView = createMemo(() => {
+		const fen = boardState().fen;
+		const turn = boardState().turn;
+		return liveRawLines().map((line) => {
+			const formatted = formatEvalFromWhite(line.scoreCp, line.mateIn, turn);
+			const pvSan = formatPvSan(fen, line.pvMoves ?? [line.move], 5);
+			return {
+				multipv: line.multipv,
+				scoreText: formatted.scoreText,
+				whitePct: formatted.whitePct,
+				pvSan,
+				firstMoveUci: line.move,
+			};
+		});
+	});
+
+	const currentReviewedPly = createMemo<PlyReview | null>(() => {
+		const rev = gameReview();
+		const idx = plyIndex();
+		if (!rev || idx < 0) return null;
+		return rev.plies[idx] ?? null;
+	});
+
+	const coachNote = createMemo<BotCoachNote | null>(() => {
+		if (tab() !== 'analisis') return null;
+		const rival = selectedRival();
+		const reviewed = currentReviewedPly();
+		const list = plies();
+		if (reviewed && !sparringActive() && list[reviewed.plyIndex]) {
+			const ply = list[reviewed.plyIndex];
+			return buildBotCoachNote({
+				rival,
+				fenBefore: ply.fenBefore,
+				fenAfter: ply.fenAfter,
+				playedSan: ply.san,
+				bestMoveUci: reviewed.bestMoveUci,
+				lines: reviewed.lines,
+				quality: reviewed.quality,
+				evalDropCp: reviewed.evalDropCp,
+			});
+		}
+		const lines = liveRawLines();
+		if (lines.length === 0) return null;
+		const fen = boardState().fen;
+		return buildBotCoachNote({
+			rival,
+			fenBefore: fen,
+			fenAfter: fen,
+			bestMoveUci: lines[0].move,
+			lines,
+		});
 	});
 
 	const legalTargets = createMemo(() => {
