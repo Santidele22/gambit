@@ -56,6 +56,7 @@ import { ChessPiece } from '../chess/ChessPieces';
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const;
 const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'] as const;
 const SCARS_KEY = 'gambit_scars_v1';
+const CHESSCOM_USER_KEY = 'gambit_chesscom_user_v1';
 
 interface ServerScar {
 	id: string;
@@ -201,8 +202,59 @@ export const StudyStudio: Component = () => {
 		}
 	};
 
+	const saveChessComUsername = async (username: string) => {
+		try {
+			window.localStorage.setItem(CHESSCOM_USER_KEY, username);
+		} catch {
+			// Ignore storage errors.
+		}
+		if (authUser()) {
+			await apiFetch('/study/progress/chesscom_profile', {
+				method: 'PUT',
+				body: JSON.stringify({
+					completedCount: 1,
+					attemptsCount: 1,
+					dataJson: JSON.stringify({ username }),
+				}),
+			});
+		}
+	};
+
+	const loadSavedChessComUsername = async () => {
+		let saved = '';
+		try {
+			saved = window.localStorage.getItem(CHESSCOM_USER_KEY)?.trim() ?? '';
+		} catch {
+			saved = '';
+		}
+
+		if (authUser()) {
+			const res = await apiFetch<Array<{ moduleId: string; dataJson?: string }>>('/study/progress');
+			if (res.ok && Array.isArray(res.data)) {
+				const row = res.data.find((r) => r.moduleId === 'chesscom_profile');
+				if (row?.dataJson) {
+					try {
+						const parsed = JSON.parse(row.dataJson) as { username?: string };
+						if (parsed.username) {
+							saved = parsed.username.trim();
+							window.localStorage.setItem(CHESSCOM_USER_KEY, saved);
+						}
+					} catch {
+						// Ignore malformed JSON.
+					}
+				}
+			}
+		}
+
+		if (saved && !chessComUser()) {
+			setChessComUser(saved);
+			void handleSyncChessCom(false);
+		}
+	};
+
 	createEffect(() => {
 		const user = authUser();
+		void loadSavedChessComUsername();
 		if (!user) {
 			loadLocalScars();
 			return;
@@ -221,6 +273,7 @@ export const StudyStudio: Component = () => {
 
 	onMount(() => {
 		loadLocalScars();
+		void loadSavedChessComUsername();
 
 		const onKeyDown = (e: KeyboardEvent) => {
 			const target = e.target as HTMLElement | null;
@@ -444,6 +497,7 @@ export const StudyStudio: Component = () => {
 				fetch(`https://api.chess.com/pub/player/${encodeURIComponent(user)}`),
 			]);
 			if (!gamesRes.ok) throw new Error(`HTTP ${gamesRes.status}`);
+			void saveChessComUsername(user);
 			const gamesData = (await gamesRes.json()) as { games?: RawChessComGame[] };
 			const mappedGames = mapChessComGames(gamesData.games ?? [], user);
 			setChessComGames(mappedGames);
