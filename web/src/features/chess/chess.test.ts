@@ -49,6 +49,7 @@ describe('chess rivals roster', () => {
 			'nezhmetdinov',
 			'karpov',
 			'gotham',
+			'faustino',
 			'anand',
 			'capablanca',
 			'fischer',

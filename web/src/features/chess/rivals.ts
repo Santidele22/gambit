@@ -7,7 +7,7 @@ export const RIVAL_CATEGORIES: readonly {
 }[] = [
 	{ id: 'easy', label: 'Fáciles', eloRange: '600–1150' },
 	{ id: 'good', label: 'Good Players', eloRange: '1300–1800' },
-	{ id: 'im', label: 'IM', eloRange: '1950–2300' },
+	{ id: 'im', label: 'IM', eloRange: '1950–2350' },
 	{ id: 'gm', label: 'GM', eloRange: '2400–2750' },
 ];
 
@@ -24,6 +24,7 @@ export type RivalId =
 	| 'nezhmetdinov'
 	| 'karpov'
 	| 'gotham'
+	| 'faustino'
 	| 'anand'
 	| 'capablanca'
 	| 'fischer'
@@ -399,6 +400,33 @@ export const RIVALS: readonly ChessRival[] = [
 			thinkDelayMs: 1350,
 		},
 	},
+	{
+		id: 'faustino',
+		category: 'im',
+		name: 'Faustino Oro',
+		shortName: 'Faustino',
+		elo: 2350,
+		level: 13,
+		difficultyPips: 4,
+		tierLabel: 'IM · PRODIGIO',
+		responseTempo: '~1 s',
+		piece: 'n',
+		era: 'Hoy',
+		origin: 'Buenos Aires',
+		epithet: 'El pibe de San Cristóbal',
+		style: 'Cálculo veloz, intuición táctica y descaro juvenil',
+		bio: 'Maestro Internacional argentino y prodigio histórico del ajedrez. Juega con naturalidad asombrosa, calcula rápido en apuros y no le teme a ningún rival.',
+		monogram: 'FO',
+		engine: {
+			uciElo: 2350,
+			skillLevel: 18,
+			depth: 12,
+			movetimeMs: 680,
+			multiPv: 1,
+			blunderChance: 0,
+			thinkDelayMs: 1300,
+		},
+	},
 
 	// ── GM ─────────────────────────────────────────────────────────────────
 	{
@@ -407,7 +435,7 @@ export const RIVALS: readonly ChessRival[] = [
 		name: 'Viswanathan Anand',
 		shortName: 'Anand',
 		elo: 2400,
-		level: 13,
+		level: 14,
 		difficultyPips: 5,
 		tierLabel: 'GM · MAESTRO',
 		responseTempo: '~1 s',
@@ -434,7 +462,7 @@ export const RIVALS: readonly ChessRival[] = [
 		name: 'José Raúl Capablanca',
 		shortName: 'Capablanca',
 		elo: 2480,
-		level: 14,
+		level: 15,
 		difficultyPips: 5,
 		tierLabel: 'GM · CLARIDAD',
 		responseTempo: '~1 s',
@@ -461,7 +489,7 @@ export const RIVALS: readonly ChessRival[] = [
 		name: 'Bobby Fischer',
 		shortName: 'Fischer',
 		elo: 2550,
-		level: 15,
+		level: 16,
 		difficultyPips: 5,
 		tierLabel: 'GM · PRECISIÓN',
 		responseTempo: '~1–2 s',
@@ -488,7 +516,7 @@ export const RIVALS: readonly ChessRival[] = [
 		name: 'Garry Kasparov',
 		shortName: 'Kasparov',
 		elo: 2650,
-		level: 16,
+		level: 17,
 		difficultyPips: 5,
 		tierLabel: 'GM · LEYENDA',
 		responseTempo: '~1–2 s',
@@ -515,7 +543,7 @@ export const RIVALS: readonly ChessRival[] = [
 		name: 'Magnus Carlsen',
 		shortName: 'Carlsen',
 		elo: 2750,
-		level: 17,
+		level: 18,
 		difficultyPips: 5,
 		tierLabel: 'GM · ÉLITE',
 		responseTempo: '~1–2 s',

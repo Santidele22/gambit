@@ -460,6 +460,15 @@ const LINES: Record<RivalId, LineBank> = {
 		bot_win: '¡Jaque mate! Revisá esa táctica en el análisis.',
 		quiet: ['Buscando actividad para las torres.', 'Presionando las casillas oscuras.'],
 	}),
+	faustino: createPersonaBank({
+		greeting: '¡Hola! Soy Fausti. Juguemos una partida divertida, sin miedo a complicar.',
+		opening: 'Salgamos rápido con las piezas y busquemos iniciativa en el centro.',
+		player_capture: 'Linda captura, pero mirá los recursos tácticos que quedan en el tablero.',
+		bot_capture: 'Vi esa táctica rápido; ahora toca defender la ventaja.',
+		player_win: '¡Muy bien jugado! Me encontraste todas las respuestas.',
+		bot_win: '¡Jaque mate! Buena partida, estuvo re entretenida.',
+		quiet: ['Calculando variantes forzadas con el reloj a favor.', 'Buscando dinamismo para los caballos.'],
+	}),
 	fischer: createPersonaBank({
 		greeting: 'En el tablero solo importa la verdad de la posición. Juguemos.',
 		opening: 'Líneas principales, precisas y sin concesiones.',
