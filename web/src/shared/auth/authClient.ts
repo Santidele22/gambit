@@ -1,4 +1,5 @@
 import { createAuthClient } from '@neon/auth';
+import { BetterAuthVanillaAdapter } from '@neon/auth/vanilla';
 import { createSignal } from 'solid-js';
 
 export interface AuthUser {
@@ -15,7 +16,18 @@ const neonAuthUrl =
 	(import.meta.env.PUBLIC_NEON_AUTH_URL as string | undefined)?.trim() ||
 	DEFAULT_NEON_AUTH_URL;
 
-export const authClient = createAuthClient(neonAuthUrl);
+const createClient = () =>
+	createAuthClient(neonAuthUrl, { adapter: BetterAuthVanillaAdapter() });
+type NeonAuthClient = ReturnType<typeof createClient>;
+let clientInstance: NeonAuthClient | null = null;
+
+function getAuthClient(): NeonAuthClient | null {
+	if (typeof window === 'undefined') return null;
+	if (!clientInstance) {
+		clientInstance = createClient();
+	}
+	return clientInstance;
+}
 
 const [authUser, setAuthUser] = createSignal<AuthUser | null>(null);
 const [authLoading, setAuthLoading] = createSignal(true);
@@ -33,13 +45,14 @@ function extractErrorMessage(err: unknown, fallback: string): string {
 }
 
 export async function refreshSession(force = false): Promise<AuthUser | null> {
-	if (typeof window === 'undefined') return null;
+	const client = getAuthClient();
+	if (!client) return null;
 	if (!force && sessionInitPromise) return sessionInitPromise;
 
 	sessionInitPromise = (async () => {
 		setAuthLoading(true);
 		try {
-			const res = await authClient.getSession();
+			const res = await client.getSession();
 			const user = (res?.data as { user?: AuthUser } | null)?.user ?? null;
 			setAuthUser(user);
 			return user;
@@ -73,7 +86,6 @@ export async function getAccessToken(): Promise<string | null> {
 		const data = (await res.json()) as { token?: string };
 		const token = typeof data?.token === 'string' && data.token.length > 0 ? data.token : null;
 		if (token) {
-			// Neon Auth JWTs have a 15m TTL; cache for 10m per user.
 			cachedJwt = { token, expiresAtMs: Date.now() + 10 * 60 * 1000, userId: user.id };
 		}
 		return token;
@@ -86,8 +98,10 @@ export async function signInWithEmail(
 	email: string,
 	password: string,
 ): Promise<{ error?: string }> {
+	const client = getAuthClient();
+	if (!client) return { error: 'Solo disponible en el navegador.' };
 	try {
-		const res = await authClient.signIn.email({ email, password });
+		const res = await client.signIn.email({ email, password });
 		if (res?.error) {
 			return { error: extractErrorMessage(res.error, 'Credenciales inválidas.') };
 		}
@@ -103,8 +117,10 @@ export async function signUpWithEmail(
 	email: string,
 	password: string,
 ): Promise<{ error?: string }> {
+	const client = getAuthClient();
+	if (!client) return { error: 'Solo disponible en el navegador.' };
 	try {
-		const res = await authClient.signUp.email({ name, email, password });
+		const res = await client.signUp.email({ name, email, password });
 		if (res?.error) {
 			return { error: extractErrorMessage(res.error, 'No se pudo crear la cuenta.') };
 		}
@@ -116,12 +132,14 @@ export async function signUpWithEmail(
 }
 
 export async function signInWithGoogle(callbackURL = '/'): Promise<{ error?: string }> {
+	const client = getAuthClient();
+	if (!client) return { error: 'Solo disponible en el navegador.' };
 	try {
-		const origin = typeof window !== 'undefined' ? window.location.origin : '';
+		const origin = window.location.origin;
 		const fullCallback = callbackURL.startsWith('http')
 			? callbackURL
 			: `${origin}${callbackURL}`;
-		const res = await authClient.signIn.social({
+		const res = await client.signIn.social({
 			provider: 'google',
 			callbackURL: fullCallback,
 		});
@@ -136,8 +154,9 @@ export async function signInWithGoogle(callbackURL = '/'): Promise<{ error?: str
 
 export async function signOutUser(): Promise<void> {
 	cachedJwt = null;
+	const client = getAuthClient();
 	try {
-		await authClient.signOut();
+		if (client) await client.signOut();
 	} finally {
 		setAuthUser(null);
 		sessionInitPromise = null;
