@@ -10,7 +10,7 @@ export type CommentaryEvent =
 	| 'player_castle'
 	| 'player_blunder'
 	| 'promotion'
-	| 'undo_kintsugi'
+	| 'undo_move'
 	| 'player_win'
 	| 'bot_win'
 	| 'draw'
@@ -63,7 +63,7 @@ const LINES: Record<RivalId, LineBank> = {
 	santi: {
 		greeting: [
 			'Sentate tranquilo, sin reloj. La prisa es de la distopía; acá jugamos despacio.',
-			'Arranquemos cuando quieras. Juego en 950 Elo, así que las cicatrices van a quedar a la vista.',
+			'Arranquemos cuando quieras. Juego en 950 Elo, así que vamos a ir viendo qué sale en el tablero.',
 		],
 		opening: [
 			'Linda salida. Veamos qué sale sin apurarse.',
@@ -90,15 +90,15 @@ const LINES: Record<RivalId, LineBank> = {
 			'Bien ahí poniendo orden en casa.',
 		],
 		player_blunder: [
-			'Che, ojo que quedó algo suelto… igual si querés usar el remiendo kintsugi está permitido.',
+			'Che, ojo que quedó algo suelto… igual si querés retroceder la jugada está permitido.',
 			'Mmm, me parece que ahí se escapó un detalle. A mí me pasa cada dos jugadas.',
 		],
 		promotion: [
 			'¡Coronación! Ese peón caminó despacio y llegó hasta el final.',
 		],
-		undo_kintsugi: [
-			'Jugada remendada. Como en el diario: lo que se corrige no se borra, se deja la cicatriz.',
-			'Kintsugi en el tablero: retrocedemos un paso y seguimos con más criterio.',
+		undo_move: [
+			'Jugada deshecha. Lo importante es entender qué pasó y seguir con calma.',
+			'Retrocedemos un paso y seguimos con más criterio.',
 		],
 		player_win: [
 			'¡Jaque mate! Me ganaste bien. Queda anotada en la libreta para aprender de la derrota.',
@@ -146,7 +146,7 @@ const LINES: Record<RivalId, LineBank> = {
 		promotion: [
 			'Un peón que cruza todo el tablero merece su corona.',
 		],
-		undo_kintsugi: [
+		undo_move: [
 			'Corregir a tiempo es parte del oficio. En el café también repetíamos líneas para entenderlas.',
 		],
 		player_win: [
@@ -191,7 +191,7 @@ const LINES: Record<RivalId, LineBank> = {
 		promotion: [
 			'El premio natural de un buen final: un peón coronado.',
 		],
-		undo_kintsugi: [
+		undo_move: [
 			'Revisar el error a la vista es la única forma de no repetirlo.',
 		],
 		player_win: [
@@ -236,8 +236,8 @@ const LINES: Record<RivalId, LineBank> = {
 		promotion: [
 			'¡Nueva dama en escena! Más leña para el fuego.',
 		],
-		undo_kintsugi: [
-			'Un remiendo a tiempo. Las mejores partidas siempre tienen cicatrices visibles.',
+		undo_move: [
+			'Un paso atrás a tiempo. De cada error también se aprende en el tablero.',
 		],
 		player_win: [
 			'¡Jaque mate! Sobreviviste al bosque y encontraste la salida primero.',
@@ -281,7 +281,7 @@ const LINES: Record<RivalId, LineBank> = {
 		promotion: [
 			'La recompensa de avanzar un peón pasado paso a paso.',
 		],
-		undo_kintsugi: [
+		undo_move: [
 			'Volver atrás con conciencia vale más que seguir por inercia.',
 		],
 		player_win: [
@@ -326,7 +326,7 @@ const LINES: Record<RivalId, LineBank> = {
 		promotion: [
 			'Coronación decisiva. Un trabajo fino con los peones.',
 		],
-		undo_kintsugi: [
+		undo_move: [
 			'Rectificar es señal de respeto por el juego. Seguimos.',
 		],
 		player_win: [
@@ -371,7 +371,7 @@ const LINES: Record<RivalId, LineBank> = {
 		promotion: [
 			'Coronación. Energía convertida en fuerza concreta.',
 		],
-		undo_kintsugi: [
+		undo_move: [
 			'Corregir a la vista exige honestidad. Volvamos a medir fuerzas.',
 		],
 		player_win: [
@@ -457,7 +457,7 @@ const LINES: Record<RivalId, LineBank> = {
 		player_capture: 'Okay, me comiste esa, pero mirá la compensación.',
 		bot_capture: '¡Y se sacrifica… bueno, acá me la llevo gratis!',
 		player_win: 'GG, jugaste muy limpio y no caíste en ningún truco.',
-		bot_win: '¡Jaque mate! Revisá esa táctica en la autopsia.',
+		bot_win: '¡Jaque mate! Revisá esa táctica en el análisis.',
 		quiet: ['Buscando actividad para las torres.', 'Presionando las casillas oscuras.'],
 	}),
 	fischer: createPersonaBank({
@@ -499,7 +499,7 @@ function createPersonaBank(custom: {
 		player_castle: ['Rey a salvo. Ahora empieza el medio juego.'],
 		player_blunder: ['Ojo con esa jugada, dejaste algo suelto en el tablero.'],
 		promotion: ['¡Coronación! Un peón que llega al final cambia todo.'],
-		undo_kintsugi: ['Cicatríz kintsugi aplicada. Seguimos desde acá.'],
+		undo_move: ['Jugada deshecha. Seguimos desde acá.'],
 		player_win: [custom.player_win],
 		bot_win: [custom.bot_win],
 		draw: ['Tablas. Partida peleada hasta el último peón.'],

@@ -16,24 +16,37 @@ import {
 	computeArrowGeometry,
 	type BoardArrow,
 } from '../../features/chess/annotations';
+import { detectOpeningName } from '../../features/chess/openings';
 import { getRivalById } from '../../features/chess/rivals';
 import { playChessSound } from '../../features/chess/sound';
 import { StockfishWorkerEngine } from '../../features/chess/uci';
 import {
+	DRILL_LEVELS,
 	ENDGAME_DRILLS,
 	OPENING_DRILLS,
 	STRATEGY_DRILLS,
 	TACTIC_DRILLS,
+	type DrillLevel,
 	type EndgameDrill,
 	type OpeningDrill,
 	type StrategyDrill,
 	type TacticDrill,
 } from '../../features/study/catalog';
 import {
+	mapChessComGames,
+	mapChessComStats,
+	type ChessComGame,
+	type ChessComStats,
+	type RawChessComGame,
+	type RawChessComStatsResponse,
+} from '../../features/study/chessCom';
+import {
+	parsePgnMetadata,
 	parsePgnWithClocks,
 	reviewLocalScar,
 	type LocalScar,
 	type ParsedPly,
+	type PgnMetadata,
 } from '../../features/study/pgnClock';
 import { ChessPiece } from '../chess/ChessPieces';
 
@@ -67,7 +80,30 @@ function mapServerScar(s: ServerScar): LocalScar {
 	};
 }
 
-type StudyTab = 'lupa' | 'autopsia' | 'finales' | 'tactica' | 'planes';
+type StudyTab = 'analisis' | 'chesscom' | 'repaso' | 'finales' | 'tactica' | 'planes';
+
+interface EvalSummary {
+	scoreText: string;
+	whitePct: number;
+	bestMove: string;
+}
+
+function formatEvalFromWhite(scoreCp: number | null, mateIn: number | null, turn: 'w' | 'b'): { scoreText: string; whitePct: number } {
+	const sign = turn === 'w' ? 1 : -1;
+	if (mateIn !== null) {
+		const m = mateIn * sign;
+		return {
+			scoreText: m > 0 ? `+M${Math.abs(m)}` : `-M${Math.abs(m)}`,
+			whitePct: m > 0 ? 95 : 5,
+		};
+	}
+	const cp = (scoreCp ?? 0) * sign;
+	const pawns = cp / 100;
+	const scoreText = `${pawns >= 0 ? '+' : ''}${pawns.toFixed(2)}`;
+	const clamped = Math.max(-600, Math.min(600, cp));
+	const whitePct = Math.round(50 + (clamped / 600) * 45);
+	return { scoreText, whitePct };
+}
 
 function randomSquare(): Square {
 	const f = FILES[Math.floor(Math.random() * 8)];
@@ -79,7 +115,7 @@ export const StudyStudio: Component = () => {
 	const chess = new Chess();
 	let engine: StockfishWorkerEngine | null = null;
 
-	const [tab, setTab] = createSignal<StudyTab>('lupa');
+	const [tab, setTab] = createSignal<StudyTab>('analisis');
 	const [posVersion, setPosVersion] = createSignal(0);
 	const [flipped, setFlipped] = createSignal(false);
 	const [selectedSq, setSelectedSq] = createSignal<Square | null>(null);
@@ -87,22 +123,49 @@ export const StudyStudio: Component = () => {
 	const [hintBusy, setHintBusy] = createSignal(false);
 	const [statusMsg, setStatusMsg] = createSignal<string>('Cargá un FEN/PGN o elegí un módulo para empezar.');
 
-	// Lupa / Autopsia state
+	// Análisis / Repaso state
 	const [pgnInput, setPgnInput] = createSignal('');
 	const [fenInput, setFenInput] = createSignal('');
 	const [plies, setPlies] = createSignal<ParsedPly[]>([]);
+	const [pgnMeta, setPgnMeta] = createSignal<PgnMetadata | null>(null);
 	const [plyIndex, setPlyIndex] = createSignal(-1);
+	const [evalInfo, setEvalInfo] = createSignal<EvalSummary | null>(null);
 	const [scars, setScars] = createSignal<LocalScar[]>([]);
 	const [scarNote, setScarNote] = createSignal('');
 	const [chessComUser, setChessComUser] = createSignal('');
 	const [syncStatus, setSyncStatus] = createSignal('');
+	const [chessComStats, setChessComStats] = createSignal<ChessComStats | null>(null);
+	const [chessComGames, setChessComGames] = createSignal<ChessComGame[]>([]);
+	const [chessComLoading, setChessComLoading] = createSignal(false);
 
 	// Drills state
+	const [drillLevel, setDrillLevel] = createSignal<DrillLevel>('principiante');
 	const [activeEndgame, setActiveEndgame] = createSignal<EndgameDrill | null>(null);
 	const [activeTactic, setActiveTactic] = createSignal<TacticDrill | null>(null);
 	const [activeOpening, setActiveOpening] = createSignal<OpeningDrill | null>(null);
 	const [activeStrategy, setActiveStrategy] = createSignal<StrategyDrill>(STRATEGY_DRILLS[0]);
 	const [strategyChoice, setStrategyChoice] = createSignal<number | null>(null);
+
+	const filteredOpenings = createMemo(() =>
+		OPENING_DRILLS.filter((op) => op.level === drillLevel()),
+	);
+	const filteredStrategies = createMemo(() =>
+		STRATEGY_DRILLS.filter((st) => st.level === drillLevel()),
+	);
+	const plyPairs = createMemo(() => {
+		const list = plies();
+		const pairs: Array<{ number: number; white?: ParsedPly; whiteIdx: number; black?: ParsedPly; blackIdx: number }> = [];
+		for (let i = 0; i < list.length; i += 2) {
+			pairs.push({
+				number: Math.floor(i / 2) + 1,
+				white: list[i],
+				whiteIdx: i,
+				black: list[i + 1],
+				blackIdx: i + 1,
+			});
+		}
+		return pairs;
+	});
 
 	// 60s Coordinate Vision drill
 	const [visionActive, setVisionActive] = createSignal(false);
@@ -147,7 +210,7 @@ export const StudyStudio: Component = () => {
 			if (res.ok && Array.isArray(res.data)) {
 				setScars(res.data.map(mapServerScar));
 			} else {
-				setStatusMsg('No se pudieron cargar las cicatrices de tu cuenta.');
+				setStatusMsg('No se pudieron cargar tus posiciones guardadas.');
 			}
 		})();
 	});
@@ -203,11 +266,24 @@ export const StudyStudio: Component = () => {
 			chess.load(fen);
 			setSelectedSq(null);
 			setHintArrow(null);
+			setEvalInfo(null);
 			setPosVersion((v) => v + 1);
 			setStatusMsg(msg);
 		} catch {
 			setStatusMsg('FEN inválido. Revisá la cadena e intentá de nuevo.');
 		}
+	};
+
+	const resetBoard = () => {
+		chess.reset();
+		setPlies([]);
+		setPgnMeta(null);
+		setPlyIndex(-1);
+		setSelectedSq(null);
+		setHintArrow(null);
+		setEvalInfo(null);
+		setPosVersion((v) => v + 1);
+		setStatusMsg('Tablero reiniciado a la posición inicial.');
 	};
 
 	const jumpToPly = (idx: number) => {
@@ -220,6 +296,7 @@ export const StudyStudio: Component = () => {
 		setPlyIndex(idx);
 		setSelectedSq(null);
 		setHintArrow(null);
+		setEvalInfo(null);
 		setPosVersion((v) => v + 1);
 	};
 
@@ -230,11 +307,16 @@ export const StudyStudio: Component = () => {
 				setStatusMsg('El PGN no contiene jugadas válidas.');
 				return;
 			}
+			const meta = parsePgnMetadata(pgnInput());
+			if (!meta.opening) {
+				const detected = detectOpeningName(parsed.map((p) => p.san));
+				if (detected && detected !== 'posición inicial') meta.opening = detected;
+			}
+			setPgnMeta(meta);
 			setPlies(parsed);
 			jumpToPly(parsed.length - 1);
-			const rushCount = parsed.filter((p) => p.isRush).length;
 			setStatusMsg(
-				`PGN cargado (${parsed.length} medias jugadas${rushCount > 0 ? ` · ${rushCount} jugadas apuradas detectadas` : ''}). Usá ← y → para recorrer.`,
+				`PGN cargado (${parsed.length} medias jugadas). Usá ← y → para recorrer la partida.`,
 			);
 		} catch {
 			setStatusMsg('No se pudo parsear el PGN. Pegá un PGN estándar de Chess.com o Lichess.');
@@ -254,13 +336,20 @@ export const StudyStudio: Component = () => {
 		setHintBusy(true);
 		try {
 			const sf = ensureEngine();
+			const turn = chess.turn();
 			const res = await sf.computeMove(chess.fen(), getRivalById('kasparov'));
 			const from = res.move.slice(0, 2) as Square;
 			const to = res.move.slice(2, 4) as Square;
 			setHintArrow({ from, to, color: 'green' });
-			setStatusMsg(`Sugerencia de Stockfish: ${from} → ${to}`);
+			const formatted = formatEvalFromWhite(res.scoreCp, res.mateIn, turn);
+			setEvalInfo({
+				scoreText: formatted.scoreText,
+				whitePct: formatted.whitePct,
+				bestMove: `${from}→${to}`,
+			});
+			setStatusMsg(`Stockfish (${formatted.scoreText}): mejor jugada ${from} → ${to}`);
 		} catch {
-			setStatusMsg('Stockfish no pudo calcular la pista en esta posición.');
+			setStatusMsg('Stockfish no pudo calcular la evaluación en esta posición.');
 		} finally {
 			setHintBusy(false);
 		}
@@ -292,9 +381,9 @@ export const StudyStudio: Component = () => {
 			if (res.ok && res.data) {
 				setScars([mapServerScar(res.data), ...scars()]);
 				setScarNote('');
-				setStatusMsg('Cicatriz guardada en tu cuenta.');
+				setStatusMsg('Posición guardada en tu cuenta.');
 			} else {
-				setStatusMsg('No se pudo guardar la cicatriz en tu cuenta.');
+				setStatusMsg('No se pudo guardar la posición en tu cuenta.');
 			}
 			return;
 		}
@@ -312,7 +401,7 @@ export const StudyStudio: Component = () => {
 		};
 		saveScars([newScar, ...scars()]);
 		setScarNote('');
-		setStatusMsg('Cicatriz guardada en tu mazo local (entrá para sincronizar).');
+		setStatusMsg('Posición guardada localmente (iniciá sesión para sincronizar).');
 	};
 
 	const handleReviewScar = async (scar: LocalScar, quality: number) => {
@@ -335,30 +424,54 @@ export const StudyStudio: Component = () => {
 		setStatusMsg(`Repaso registrado · próximo repaso en ${updated.intervalDays} día(s).`);
 	};
 
-	const handleSyncChessCom = async () => {
+	const handleSyncChessCom = async (autoLoadLatest = true) => {
 		const user = chessComUser().trim().toLowerCase();
 		if (!user) return;
-		setSyncStatus('Consultando últimas partidas en Chess.com…');
+		setChessComLoading(true);
+		setSyncStatus('Consultando datos y partidas en Chess.com…');
 		try {
 			const now = new Date();
 			const mm = String(now.getUTCMonth() + 1).padStart(2, '0');
-			const res = await fetch(
-				`https://api.chess.com/pub/player/${encodeURIComponent(user)}/games/${now.getUTCFullYear()}/${mm}`,
-			);
-			if (!res.ok) throw new Error(`HTTP ${res.status}`);
-			const data = (await res.json()) as { games?: Array<{ pgn?: string }> };
-			const withPgn = (data.games ?? []).filter((g) => Boolean(g.pgn));
-			if (withPgn.length === 0) {
+			const [gamesRes, statsRes] = await Promise.all([
+				fetch(
+					`https://api.chess.com/pub/player/${encodeURIComponent(user)}/games/${now.getUTCFullYear()}/${mm}`,
+				),
+				fetch(`https://api.chess.com/pub/player/${encodeURIComponent(user)}/stats`),
+			]);
+			if (!gamesRes.ok) throw new Error(`HTTP ${gamesRes.status}`);
+			const gamesData = (await gamesRes.json()) as { games?: RawChessComGame[] };
+			const mappedGames = mapChessComGames(gamesData.games ?? [], user);
+			setChessComGames(mappedGames);
+
+			if (statsRes.ok) {
+				const statsData = (await statsRes.json()) as RawChessComStatsResponse;
+				setChessComStats(mapChessComStats(statsData));
+			} else {
+				setChessComStats(null);
+			}
+
+			if (mappedGames.length === 0) {
 				setSyncStatus('No se encontraron partidas con PGN este mes para ese usuario.');
 				return;
 			}
-			const latest = withPgn[withPgn.length - 1];
-			setPgnInput(latest.pgn ?? '');
-			setSyncStatus(`Sincronizadas ${withPgn.length} partidas de ${user}. Cargada la última.`);
-			handleLoadPgn();
+			setSyncStatus(`Se trajeron ${mappedGames.length} partidas de ${user} este mes.`);
+			if (autoLoadLatest) {
+				setPgnInput(mappedGames[0].pgn);
+				setFlipped(mappedGames[0].playerColor === 'b');
+				handleLoadPgn();
+			}
 		} catch {
 			setSyncStatus('No se pudo conectar con Chess.com (revisá el usuario o pegá el PGN manualmente).');
+		} finally {
+			setChessComLoading(false);
 		}
+	};
+
+	const analyzeChessComGame = (game: ChessComGame) => {
+		setPgnInput(game.pgn);
+		setFlipped(game.playerColor === 'b');
+		handleLoadPgn();
+		setTab('analisis');
 	};
 
 	const startEndgame = (drill: EndgameDrill) => {
@@ -383,6 +496,68 @@ export const StudyStudio: Component = () => {
 		setActiveTactic(null);
 		setFlipped(drill.color === 'b');
 		loadFenPosition(drill.fen, `${drill.name}: ${drill.plan}`);
+		const from = drill.keyMoveUci.slice(0, 2) as Square;
+		const to = drill.keyMoveUci.slice(2, 4) as Square;
+		setHintArrow({ from, to, color: 'green' });
+	};
+
+	const executeKeyOpeningMove = (drill: OpeningDrill) => {
+		loadFenPosition(drill.fen, `${drill.name}: ${drill.plan}`);
+		const from = drill.keyMoveUci.slice(0, 2) as Square;
+		const to = drill.keyMoveUci.slice(2, 4) as Square;
+		try {
+			const move = chess.move({ from, to, promotion: 'q' });
+			setPosVersion((v) => v + 1);
+			playChessSound(move.captured ? 'capture' : 'move', false);
+			setHintArrow({ from, to, color: 'green' });
+			setStatusMsg(`${drill.name} · Jugada clave: ${move.san}`);
+		} catch {
+			// Ignore if invalid.
+		}
+	};
+
+	const changeDrillLevel = (level: DrillLevel) => {
+		setDrillLevel(level);
+		setStrategyChoice(null);
+		const first = STRATEGY_DRILLS.find((st) => st.level === level);
+		if (first) {
+			setActiveStrategy(first);
+			loadFenPosition(first.fen, `Estrategia (${level}): ${first.title}`);
+		}
+	};
+
+	const selectStrategyOption = (idx: number) => {
+		const st = activeStrategy();
+		const opt = st.options[idx];
+		if (!opt) return;
+		setStrategyChoice(idx);
+		setActiveOpening(null);
+		setActiveEndgame(null);
+		setActiveTactic(null);
+		setFlipped(false);
+		try {
+			chess.load(st.fen);
+			const from = opt.moveUci.slice(0, 2) as Square;
+			const to = opt.moveUci.slice(2, 4) as Square;
+			const promotion = opt.moveUci.length === 5 ? opt.moveUci[4] : undefined;
+			const move = chess.move({ from, to, promotion });
+			setSelectedSq(null);
+			setHintArrow({
+				from,
+				to,
+				color: idx === st.correctIndex ? 'green' : 'aka',
+			});
+			setEvalInfo(null);
+			setPosVersion((v) => v + 1);
+			playChessSound(move.captured ? 'capture' : 'move', false);
+			setStatusMsg(
+				idx === st.correctIndex
+					? `¡Correcto! ${move.san} — ${st.title}`
+					: `Jugaste ${move.san}. Revisá la explicación para ver el plan ideal.`,
+			);
+		} catch {
+			setStatusMsg(st.explanation);
+		}
 	};
 
 	const startVisionDrill = () => {
@@ -485,8 +660,9 @@ export const StudyStudio: Component = () => {
 				<nav class="flex flex-wrap gap-1.5 font-mono text-[11px]" aria-label="Modos de estudio">
 					<For
 						each={[
-							{ id: 'lupa' as StudyTab, label: 'Lupa' },
-							{ id: 'autopsia' as StudyTab, label: 'Autopsia y Cicatrices' },
+							{ id: 'analisis' as StudyTab, label: 'Análisis' },
+							{ id: 'chesscom' as StudyTab, label: 'Chess.com' },
+							{ id: 'repaso' as StudyTab, label: 'Errores y Repaso' },
 							{ id: 'finales' as StudyTab, label: 'Finales' },
 							{ id: 'tactica' as StudyTab, label: 'Táctica' },
 							{ id: 'planes' as StudyTab, label: 'Aperturas · Estrategia · Visión' },
@@ -638,14 +814,53 @@ export const StudyStudio: Component = () => {
 
 				{/* Right panel per tab */}
 				<aside class="space-y-4 border border-border bg-card p-5">
-					<Show when={tab() === 'lupa'}>
+					<Show when={tab() === 'analisis'}>
 						<div class="space-y-4">
-							<h2 class="font-mincho text-lg font-semibold">Lupa · Análisis libre</h2>
+							<div class="flex flex-wrap items-center justify-between gap-2">
+								<h2 class="font-mincho text-lg font-semibold">Análisis libre</h2>
+								<div class="flex gap-1.5 font-mono text-[11px]">
+									<button
+										type="button"
+										onClick={() => void requestHint()}
+										disabled={hintBusy()}
+										class="rounded-[3px] border border-aka bg-aka/10 px-2.5 py-1 text-aka hover:bg-aka hover:text-[#fdfbf5] disabled:opacity-50"
+									>
+										{hintBusy() ? 'Evaluando…' : 'Evaluar'}
+									</button>
+									<button
+										type="button"
+										onClick={resetBoard}
+										class="rounded-[3px] border border-border px-2.5 py-1 text-muted-foreground hover:border-aka hover:text-foreground"
+									>
+										Reiniciar
+									</button>
+								</div>
+							</div>
+
+							<Show when={evalInfo()}>
+								{(ev) => (
+									<div class="space-y-1.5 rounded-[3px] border border-border bg-background/60 p-2.5 font-mono text-xs">
+										<div class="flex items-center justify-between">
+											<span class="text-[10.5px] uppercase text-muted-foreground">Evaluación Stockfish</span>
+											<span class="font-semibold text-foreground">
+												{ev().scoreText} · mejor: <span class="text-aka">{ev().bestMove}</span>
+											</span>
+										</div>
+										<div class="h-2 w-full overflow-hidden rounded-full bg-[#241f1a]">
+											<div
+												class="h-full bg-[#e9dcc0] transition-all duration-300"
+												style={{ width: `${ev().whitePct}%` }}
+											/>
+										</div>
+									</div>
+								)}
+							</Show>
+
 							<div class="space-y-2">
 								<label class="block font-mono text-[10.5px] text-muted-foreground uppercase">
 									Cargar PGN
 									<textarea
-										rows={4}
+										rows={3}
 										value={pgnInput()}
 										onInput={(e) => setPgnInput(e.currentTarget.value)}
 										placeholder="1. e4 e5 2. Nf3 Nc6 3. Bb5 ..."
@@ -678,34 +893,81 @@ export const StudyStudio: Component = () => {
 								</button>
 							</div>
 
+							<Show when={pgnMeta()}>
+								{(meta) => (
+									<div class="rounded-[3px] border border-border bg-background/40 px-3 py-2 font-mono text-[11px]">
+										<div class="flex items-center justify-between gap-2">
+											<span class="font-semibold text-foreground">
+												{meta().white} vs {meta().black}
+											</span>
+											<span class="rounded-[2px] border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
+												{meta().result}
+											</span>
+										</div>
+										<Show when={meta().opening}>
+											<p class="mt-0.5 text-[10px] text-muted-foreground">{meta().opening}</p>
+										</Show>
+									</div>
+								)}
+							</Show>
+
 							<Show when={plies().length > 0}>
 								<div class="space-y-2 border-t border-border pt-3">
 									<div class="flex items-center justify-between font-mono text-[11px]">
-										<span>Jugada {plyIndex() + 1} / {plies().length}</span>
+										<span>
+											Jugada {plyIndex() + 1} / {plies().length}
+										</span>
 										<div class="flex gap-1">
-											<button type="button" onClick={() => jumpToPly(-1)} class="border border-border px-2 py-0.5">⏮</button>
-											<button type="button" onClick={() => jumpToPly(Math.max(-1, plyIndex() - 1))} class="border border-border px-2 py-0.5">←</button>
-											<button type="button" onClick={() => jumpToPly(Math.min(plies().length - 1, plyIndex() + 1))} class="border border-border px-2 py-0.5">→</button>
-											<button type="button" onClick={() => jumpToPly(plies().length - 1)} class="border border-border px-2 py-0.5">⏭</button>
+											<button type="button" onClick={() => jumpToPly(-1)} class="rounded-[2px] border border-border px-2 py-0.5 hover:border-aka" title="Inicio">⏮</button>
+											<button type="button" onClick={() => jumpToPly(Math.max(-1, plyIndex() - 1))} class="rounded-[2px] border border-border px-2 py-0.5 hover:border-aka" title="Anterior">←</button>
+											<button type="button" onClick={() => jumpToPly(Math.min(plies().length - 1, plyIndex() + 1))} class="rounded-[2px] border border-border px-2 py-0.5 hover:border-aka" title="Siguiente">→</button>
+											<button type="button" onClick={() => jumpToPly(plies().length - 1)} class="rounded-[2px] border border-border px-2 py-0.5 hover:border-aka" title="Final">⏭</button>
 										</div>
 									</div>
-									<div class="flex max-h-48 flex-wrap gap-1.5 overflow-y-auto font-mono text-xs">
-										<For each={plies()}>
-											{(p, idx) => (
-												<button
-													type="button"
-													onClick={() => jumpToPly(idx())}
-													class={`rounded-[2px] px-1.5 py-0.5 ${
-														plyIndex() === idx()
-															? 'bg-aka text-[#fdfbf5]'
-															: p.isRush
-																? 'border border-aka/50 text-aka'
-																: 'bg-secondary/60 text-foreground'
-													}`}
-													title={p.isRush ? `Jugada apurada (${p.spentSec}s)` : undefined}
-												>
-													{p.color === 'w' ? `${Math.ceil(p.ply / 2)}.` : ''}{p.san}
-												</button>
+									<div class="max-h-56 overflow-y-auto rounded-[3px] border border-border bg-background/40 font-mono text-xs">
+										<For each={plyPairs()}>
+											{(pair) => (
+												<div class="grid grid-cols-[32px_1fr_1fr] items-center border-b border-border/40 px-2 py-1 last:border-b-0 odd:bg-secondary/25">
+													<span class="text-[10.5px] text-muted-foreground">{pair.number}.</span>
+													<button
+														type="button"
+														onClick={() => jumpToPly(pair.whiteIdx)}
+														title={pair.white?.spentSec !== null && pair.white?.spentSec !== undefined ? `Tiempo: ${pair.white.spentSec}s` : undefined}
+														class={`flex items-center justify-between rounded-[2px] px-1.5 py-0.5 text-left ${
+															plyIndex() === pair.whiteIdx
+																? 'bg-aka text-[#fdfbf5] font-semibold'
+																: 'text-foreground hover:bg-secondary/60'
+														}`}
+													>
+														<span>{pair.white?.san ?? ''}</span>
+														<Show when={pair.white?.spentSec !== null && pair.white?.spentSec !== undefined}>
+															<span class={`text-[9.5px] ${plyIndex() === pair.whiteIdx ? 'text-[#fdfbf5]/80' : 'text-muted-foreground/75'}`}>
+																{pair.white?.spentSec}s
+															</span>
+														</Show>
+													</button>
+													<Show when={pair.black} fallback={<span />}>
+														{(b) => (
+															<button
+																type="button"
+																onClick={() => jumpToPly(pair.blackIdx)}
+																title={b().spentSec !== null ? `Tiempo: ${b().spentSec}s` : undefined}
+																class={`flex items-center justify-between rounded-[2px] px-1.5 py-0.5 text-left ${
+																	plyIndex() === pair.blackIdx
+																		? 'bg-aka text-[#fdfbf5] font-semibold'
+																		: 'text-foreground hover:bg-secondary/60'
+																}`}
+															>
+																<span>{b().san}</span>
+																<Show when={b().spentSec !== null}>
+																	<span class={`text-[9.5px] ${plyIndex() === pair.blackIdx ? 'text-[#fdfbf5]/80' : 'text-muted-foreground/75'}`}>
+																		{b().spentSec}s
+																	</span>
+																</Show>
+															</button>
+														)}
+													</Show>
+												</div>
 											)}
 										</For>
 									</div>
@@ -714,9 +976,125 @@ export const StudyStudio: Component = () => {
 						</div>
 					</Show>
 
-					<Show when={tab() === 'autopsia'}>
+					<Show when={tab() === 'chesscom'}>
 						<div class="space-y-4">
-							<h2 class="font-mincho text-lg font-semibold">Autopsia y Mazo de Cicatrices</h2>
+							<h2 class="font-mincho text-lg font-semibold">Chess.com · Datos y Partidas</h2>
+							<div class="flex gap-2">
+								<input
+									type="text"
+									value={chessComUser()}
+									onInput={(e) => setChessComUser(e.currentTarget.value)}
+									onKeyDown={(e) => {
+										if (e.key === 'Enter') void handleSyncChessCom(false);
+									}}
+									placeholder="Tu usuario de Chess.com"
+									class="flex-1 rounded-[3px] border border-border bg-background px-2.5 py-1.5 font-mono text-xs"
+								/>
+								<button
+									type="button"
+									disabled={chessComLoading()}
+									onClick={() => void handleSyncChessCom(false)}
+									class="rounded-[3px] bg-aka px-3 py-1.5 font-mono text-[11px] font-semibold text-[#fdfbf5] disabled:opacity-50"
+								>
+									{chessComLoading() ? 'Cargando…' : 'Traer datos'}
+								</button>
+							</div>
+							<Show when={syncStatus()}>
+								<p class="font-mono text-[11px] text-muted-foreground">{syncStatus()}</p>
+							</Show>
+
+							<Show when={chessComStats()}>
+								{(stats) => (
+									<div class="grid grid-cols-3 gap-2 font-mono text-xs">
+										<For
+											each={[
+												{ label: 'Rápidas', data: stats().rapid },
+												{ label: 'Blitz', data: stats().blitz },
+												{ label: 'Bullet', data: stats().bullet },
+											]}
+										>
+											{(item) => (
+												<div class="rounded-[3px] border border-border bg-background/50 p-2.5">
+													<p class="text-[10px] uppercase text-muted-foreground">{item.label}</p>
+													<Show
+														when={item.data}
+														fallback={<p class="mt-1 text-sm text-muted-foreground">—</p>}
+													>
+														{(d) => (
+															<>
+																<p class="mt-0.5 text-base font-bold text-foreground">{d().rating}</p>
+																<p class="text-[10px] text-muted-foreground">
+																	{d().win}G · {d().draw}E · {d().loss}P
+																</p>
+															</>
+														)}
+													</Show>
+												</div>
+											)}
+										</For>
+									</div>
+								)}
+							</Show>
+
+							<Show when={chessComGames().length > 0}>
+								<div class="space-y-2 border-t border-border pt-3">
+									<p class="font-mono text-[10.5px] uppercase text-muted-foreground">
+										Partidas del mes ({chessComGames().length})
+									</p>
+									<div class="max-h-72 space-y-1.5 overflow-y-auto pr-1">
+										<For each={chessComGames().slice(0, 20)}>
+											{(game) => {
+												const opponent = game.playerColor === 'w' ? game.blackUser : game.whiteUser;
+												const opponentRating = game.playerColor === 'w' ? game.blackRating : game.whiteRating;
+												const resultText =
+													game.playerResult === 'win'
+														? 'Victoria'
+														: game.playerResult === 'draw'
+															? 'Tablas'
+															: 'Derrota';
+												const resultCls =
+													game.playerResult === 'win'
+														? 'border-emerald-500/50 text-emerald-400'
+														: game.playerResult === 'draw'
+															? 'border-border text-muted-foreground'
+															: 'border-aka/50 text-aka';
+
+												return (
+													<div class="flex items-center justify-between gap-2 rounded-[3px] border border-border bg-background/40 px-2.5 py-2 font-mono text-xs">
+														<div class="min-w-0">
+															<div class="flex items-center gap-1.5">
+																<span class={`rounded-[2px] border px-1.5 py-0.5 text-[9.5px] ${resultCls}`}>
+																	{resultText}
+																</span>
+																<span class="truncate font-semibold text-foreground">
+																	vs {opponent} ({opponentRating})
+																</span>
+															</div>
+															<p class="mt-0.5 text-[10px] text-muted-foreground">
+																{game.playerColor === 'w' ? 'Blancas' : 'Negras'} · {game.timeClass}
+																{game.accuracy !== undefined ? ` · Precisión ${game.accuracy.toFixed(1)}%` : ''}
+															</p>
+														</div>
+														<button
+															type="button"
+															onClick={() => analyzeChessComGame(game)}
+															class="shrink-0 rounded-[3px] border border-border px-2.5 py-1 text-[10.5px] hover:border-aka hover:text-foreground"
+														>
+															Analizar
+														</button>
+													</div>
+												);
+											}}
+										</For>
+									</div>
+								</div>
+							</Show>
+						</div>
+					</Show>
+
+					<Show when={tab() === 'repaso'}>
+						<div class="space-y-4">
+							<h2 class="font-mincho text-lg font-semibold">Análisis de partidas y Repaso</h2>
 							<div class="space-y-2 border-b border-border pb-4">
 								<p class="font-mono text-[10.5px] text-muted-foreground uppercase">
 									Sincronizar desde Chess.com (API pública)
@@ -744,7 +1122,7 @@ export const StudyStudio: Component = () => {
 
 							<div class="space-y-2 border-b border-border pb-4">
 								<p class="font-mono text-[10.5px] text-muted-foreground uppercase">
-									Guardar posición actual como cicatriz
+									Guardar posición actual para repasar
 								</p>
 								<input
 									type="text"
@@ -758,13 +1136,13 @@ export const StudyStudio: Component = () => {
 									onClick={() => void saveCurrentAsScar()}
 									class="rounded-[3px] border border-aka px-3 py-1.5 font-mono text-[11px] text-aka hover:bg-aka hover:text-[#fdfbf5]"
 								>
-									Guardar en Mazo de Cicatrices
+									Guardar en Repaso
 								</button>
 							</div>
 
 							<div class="space-y-2">
 								<p class="font-mono text-[10.5px] text-muted-foreground uppercase">
-									Tus cicatrices ({scars().length})
+									Posiciones guardadas ({scars().length})
 								</p>
 								<For each={scars()}>
 									{(scar) => (
@@ -776,7 +1154,7 @@ export const StudyStudio: Component = () => {
 											<div class="flex flex-wrap gap-1.5">
 												<button
 													type="button"
-													onClick={() => loadFenPosition(scar.fen, `Repasando cicatriz: ${scar.note}`)}
+													onClick={() => loadFenPosition(scar.fen, `Repasando posición: ${scar.note}`)}
 													class="border border-border px-2 py-0.5 hover:border-aka"
 												>
 													Cargar
@@ -833,26 +1211,68 @@ export const StudyStudio: Component = () => {
 
 					<Show when={tab() === 'planes'}>
 						<div class="space-y-5">
+							{/* Level selector */}
 							<div class="space-y-2">
-								<h2 class="font-mincho text-lg font-semibold">Aperturas (950–1300 Elo)</h2>
-								<For each={OPENING_DRILLS}>
+								<p class="font-mono text-[10.5px] text-muted-foreground uppercase">Nivel de estudio</p>
+								<div class="grid grid-cols-3 gap-1.5 font-mono text-[11px]">
+									<For each={DRILL_LEVELS}>
+										{(lvl) => (
+											<button
+												type="button"
+												aria-pressed={drillLevel() === lvl.id}
+												onClick={() => changeDrillLevel(lvl.id)}
+												class={`rounded-[3px] border px-2 py-1.5 text-center transition-colors ${
+													drillLevel() === lvl.id
+														? 'border-aka bg-aka/15 font-semibold text-foreground'
+														: 'border-border bg-background/40 text-muted-foreground hover:border-aka'
+												}`}
+											>
+												<span class="block">{lvl.label}</span>
+												<span class="block text-[9.5px] text-muted-foreground">{lvl.eloRange}</span>
+											</button>
+										)}
+									</For>
+								</div>
+							</div>
+
+							<div class="space-y-2 border-t border-border pt-4">
+								<h2 class="font-mincho text-lg font-semibold">
+									Aperturas ({DRILL_LEVELS.find((l) => l.id === drillLevel())?.eloRange})
+								</h2>
+								<For each={filteredOpenings()}>
 									{(op) => (
-										<button
-											type="button"
-											onClick={() => startOpening(op)}
-											class="block w-full rounded-[3px] border border-border bg-background/40 p-2.5 text-left hover:border-aka"
-										>
-											<p class="font-mincho text-sm font-semibold">{op.name}</p>
-											<p class="text-xs text-muted-foreground">{op.plan}</p>
-										</button>
+										<div class="rounded-[3px] border border-border bg-background/40 p-2.5 transition-colors hover:border-aka">
+											<button
+												type="button"
+												onClick={() => startOpening(op)}
+												class="block w-full text-left"
+											>
+												<div class="flex items-center justify-between gap-2">
+													<p class="font-mincho text-sm font-semibold">{op.name}</p>
+													<span class="font-mono text-[10px] text-muted-foreground">
+														{op.color === 'w' ? 'Blancas' : 'Negras'}
+													</span>
+												</div>
+												<p class="mt-0.5 text-xs text-muted-foreground">{op.plan}</p>
+											</button>
+											<div class="mt-2 flex gap-2">
+												<button
+													type="button"
+													onClick={() => executeKeyOpeningMove(op)}
+													class="rounded-[2px] border border-border px-2 py-0.5 font-mono text-[10px] text-muted-foreground hover:border-aka hover:text-foreground"
+												>
+													Ver jugada clave
+												</button>
+											</div>
+										</div>
 									)}
 								</For>
 							</div>
 
 							<div class="space-y-2 border-t border-border pt-4">
 								<h3 class="font-mincho text-base font-semibold">Estrategia · Elegí el plan</h3>
-								<div class="flex gap-2">
-									<For each={STRATEGY_DRILLS}>
+								<div class="flex flex-wrap gap-1.5">
+									<For each={filteredStrategies()}>
 										{(st) => (
 											<button
 												type="button"
@@ -861,7 +1281,11 @@ export const StudyStudio: Component = () => {
 													setStrategyChoice(null);
 													loadFenPosition(st.fen, `Estrategia: ${st.title}`);
 												}}
-												class="border border-border px-2 py-1 font-mono text-[10.5px] hover:border-aka"
+												class={`rounded-[2px] border px-2 py-1 font-mono text-[10.5px] transition-colors ${
+													activeStrategy().id === st.id
+														? 'border-aka bg-aka/10 text-foreground'
+														: 'border-border text-muted-foreground hover:border-aka'
+												}`}
 											>
 												{st.title}
 											</button>
@@ -874,8 +1298,8 @@ export const StudyStudio: Component = () => {
 										{(opt, idx) => (
 											<button
 												type="button"
-												onClick={() => setStrategyChoice(idx())}
-												class={`block w-full rounded-[3px] border p-2 text-left text-xs ${
+												onClick={() => selectStrategyOption(idx())}
+												class={`block w-full rounded-[3px] border p-2 text-left text-xs transition-colors ${
 													strategyChoice() === idx()
 														? idx() === activeStrategy().correctIndex
 															? 'border-emerald-500 bg-emerald-500/10'
@@ -883,7 +1307,7 @@ export const StudyStudio: Component = () => {
 														: 'border-border hover:border-muted-foreground'
 												}`}
 											>
-												{opt}
+												{opt.label}
 											</button>
 										)}
 									</For>

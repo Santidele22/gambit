@@ -149,7 +149,7 @@ describe('manifesto-aligned commentary engine', () => {
 		'bot_check',
 		'player_castle',
 		'player_blunder',
-		'undo_kintsugi',
+		'undo_move',
 		'player_win',
 		'bot_win',
 		'draw',

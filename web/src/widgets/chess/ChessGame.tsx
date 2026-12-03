@@ -169,7 +169,7 @@ export const ChessGame: Component = () => {
 	const [whiteMateIn, setWhiteMateIn] = createSignal<number | null>(null);
 	const [lastBotEvalCp, setLastBotEvalCp] = createSignal<number | null>(null);
 	const [manualEnd, setManualEnd] = createSignal<ManualEnd | null>(null);
-	const [muted, setMuted] = createSignal(false);
+	const [muted] = createSignal(false);
 	const [arrows, setArrows] = createSignal<BoardArrow[]>([]);
 	const [markedSquares, setMarkedSquares] = createSignal<SquareMark[]>([]);
 	const [rightDragStart, setRightDragStart] = createSignal<Square | null>(null);
@@ -324,7 +324,7 @@ export const ChessGame: Component = () => {
 			const key = e.key.toLowerCase();
 			if (key === 'd') {
 				e.preventDefault();
-				handleUndoKintsugi();
+				handleUndoMove();
 			} else if (key === 'f') {
 				e.preventDefault();
 				setFlipped((f) => !f);
@@ -940,7 +940,7 @@ export const ChessGame: Component = () => {
 		}
 	};
 
-	const handleUndoKintsugi = () => {
+	const handleUndoMove = () => {
 		if (!canMend()) return;
 		clearAnnotations();
 		requestToken += 1;
@@ -963,7 +963,7 @@ export const ChessGame: Component = () => {
 		setPendingMendedFlag(true);
 		setLastBotEvalCp(null);
 		turnStartedAt = Date.now();
-		say('undo_kintsugi');
+		say('undo_move');
 	};
 
 	const handleOfferDraw = () => {
@@ -1376,31 +1376,6 @@ export const ChessGame: Component = () => {
 			   PHASE 2 — 3-COLUMN GAME TABLE WITH CLOCKS (07-tablero-juego.html)
 			   ============================================================ */}
 			<div class="space-y-7">
-				{/* Top duel bar */}
-				<header class="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
-					<div class="flex flex-wrap items-center gap-3">
-						<span class="rounded-[2px] border border-aka px-2.5 py-1 font-mono text-[11px] font-bold tracking-[0.2em] text-aka">
-							VS
-						</span>
-						<p class="font-mono text-[11.5px] tracking-[0.06em] text-muted-foreground">
-							<strong class="font-semibold text-foreground">{playerDisplayName()}</strong> contra{' '}
-							<strong class="font-semibold text-foreground">{rival().shortName}</strong>
-							{' · '}partida {Math.max(1, session().games)} de la sesión
-							{' · '}ritmo {timeControl().shortLabel}
-						</p>
-					</div>
-
-					<button
-						type="button"
-						onClick={() => setMuted((m) => !m)}
-						aria-pressed={muted()}
-						class="font-mono text-[11px] tracking-[0.08em] text-muted-foreground transition-colors hover:text-aka"
-						title={muted() ? 'Activar sonido del tablero' : 'Silenciar tablero'}
-					>
-						{muted() ? 'sonido: off' : 'sonido: on'}
-					</button>
-				</header>
-
 				{/* 3-column desk */}
 				<div class="grid items-start gap-8 lg:grid-cols-[235px_minmax(0,580px)_minmax(0,1fr)]">
 					{/* Left column: Rival portrait + live commentary */}
@@ -1914,9 +1889,9 @@ export const ChessGame: Component = () => {
 
 								<button
 									type="button"
-									onClick={handleUndoKintsugi}
+									onClick={handleUndoMove}
 									disabled={!canMend()}
-									title="Deshace tu última jugada dejando la cicatriz anotada"
+									title="Deshace tu última jugada"
 									class="flex w-full items-center justify-between gap-2 rounded-[3px] border border-border bg-background/40 px-3 py-2 font-mono text-[11.5px] text-muted-foreground transition-colors hover:border-aka hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-aka"
 								>
 									<span aria-hidden="true" class="text-xs">↺</span>
@@ -1958,8 +1933,7 @@ export const ChessGame: Component = () => {
 
 							<Show when={mendCount() > 0}>
 								<p class="mt-2 border border-aka/35 bg-aka/10 px-2.5 py-1 font-mono text-[10.5px] text-foreground">
-									<span class="font-semibold text-aka">KINTSUGI ·</span> {mendCount()}{' '}
-									{mendCount() === 1 ? 'remiendo' : 'remiendos'}
+									{mendCount()} {mendCount() === 1 ? 'jugada deshecha' : 'jugadas deshechas'}
 								</p>
 							</Show>
 
@@ -1980,7 +1954,7 @@ export const ChessGame: Component = () => {
 													{pair.white?.spanishSan ?? ''}
 													<Show when={pair.white?.mended}>
 														<span class="rounded-[2px] bg-aka/15 px-1 text-[8.5px] text-aka">
-															remiendo
+															deshecha
 														</span>
 													</Show>
 												</span>
@@ -1988,7 +1962,7 @@ export const ChessGame: Component = () => {
 													{pair.black?.spanishSan ?? ''}
 													<Show when={pair.black?.mended}>
 														<span class="rounded-[2px] bg-aka/15 px-1 text-[8.5px] text-aka">
-															remiendo
+															deshecha
 														</span>
 													</Show>
 												</span>

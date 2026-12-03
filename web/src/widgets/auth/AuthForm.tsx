@@ -74,7 +74,7 @@ export const AuthForm: Component = () => {
 						{mode() === 'signin' ? 'Iniciar sesión' : 'Crear cuenta'}
 					</h1>
 					<p class="font-mono text-[11px] text-muted-foreground">
-						Tu historial, cicatrices y progreso quedan aislados en tu cuenta.
+						Tu historial, repasos y progreso quedan aislados en tu cuenta.
 					</p>
 				</div>
 			</div>

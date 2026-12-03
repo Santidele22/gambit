@@ -139,8 +139,8 @@ export const RIVALS: readonly ChessRival[] = [
 		era: 'Hoy',
 		origin: 'Córdoba',
 		epithet: 'El copista del taller',
-		style: 'Calma, intuición y cicatrices a la vista',
-		bio: 'Mi propio nivel real en el tablero. Juego despacio, pruebo ideas con curiosidad y si me cuelgo una pieza queda a la vista, como un remiendo kintsugi.',
+		style: 'Calma, intuición y juego práctico',
+		bio: 'Mi propio nivel real en el tablero. Juego despacio, pruebo ideas con curiosidad y si me cuelgo una pieza sigo peleando la posición.',
 		monogram: 'SD',
 		engine: {
 			uciElo: null,

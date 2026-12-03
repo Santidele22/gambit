@@ -12,6 +12,27 @@ export interface ParsedPly {
 	isRush: boolean;
 }
 
+export interface PgnMetadata {
+	white: string;
+	black: string;
+	result: string;
+	event: string;
+	opening: string;
+}
+
+export function parsePgnMetadata(pgn: string): PgnMetadata {
+	const loader = new Chess();
+	loader.loadPgn(pgn);
+	const headers = loader.getHeaders();
+	return {
+		white: headers.White || 'Blancas',
+		black: headers.Black || 'Negras',
+		result: headers.Result || '*',
+		event: headers.Event || '',
+		opening: headers.Opening || headers.ECO || '',
+	};
+}
+
 export interface LocalScar {
 	id: string;
 	fen: string;
