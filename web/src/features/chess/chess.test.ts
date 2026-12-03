@@ -86,6 +86,7 @@ describe('UCI protocol parsing and move selection', () => {
 			scoreCp: -45,
 			mateIn: null,
 			move: 'd7d5',
+			pvMoves: ['d7d5', 'e4d5'],
 		});
 
 		const mate = parseInfoLine(
@@ -97,6 +98,7 @@ describe('UCI protocol parsing and move selection', () => {
 			scoreCp: 10000,
 			mateIn: 3,
 			move: 'f3f7',
+			pvMoves: ['f3f7', 'e8d8', 'f7e7'],
 		});
 	});
 
@@ -265,6 +267,53 @@ describe('StockfishWorkerEngine serialization', () => {
 		expect(firstResult.move).toBe('e7e5');
 		expect(secondResult.move).toBe('d2d4');
 		expect(receivedCommands.indexOf('stop')).toBeLessThan(receivedCommands.indexOf('ucinewgame'));
+
+		engine.dispose();
+	});
+
+	it('analyzes a position at full strength with MultiPV lines and pvMoves', async () => {
+		const receivedCommands: string[] = [];
+
+		class MockAnalyzeWorker implements WorkerLike {
+			onmessage: ((event: MessageEvent) => void) | null = null;
+			onerror: ((event: ErrorEvent) => void) | null = null;
+
+			postMessage(message: string) {
+				receivedCommands.push(message);
+				if (message === 'uci') {
+					setTimeout(() => this.onmessage?.({ data: 'uciok' } as MessageEvent), 0);
+				} else if (message === 'isready') {
+					setTimeout(() => this.onmessage?.({ data: 'readyok' } as MessageEvent), 0);
+				} else if (message.startsWith('go ')) {
+					setTimeout(() => {
+						this.onmessage?.({
+							data: [
+								'info depth 12 multipv 1 score cp 35 pv e2e4 e7e5 g1f3',
+								'info depth 12 multipv 2 score cp 28 pv d2d4 d7d5 c2c4',
+								'info depth 12 multipv 3 score cp 15 pv c2c4 e7e5',
+								'bestmove e2e4 ponder e7e5',
+							].join('\n'),
+						} as MessageEvent);
+					}, 0);
+				}
+			}
+			terminate() {}
+		}
+
+		const engine = new StockfishWorkerEngine('/mock.js', () => new MockAnalyzeWorker());
+		const analysis = await engine.analyzePosition(
+			'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+			{ multiPv: 3, depth: 12, movetimeMs: 250 },
+		);
+
+		expect(receivedCommands).toContain('setoption name Skill Level value 20');
+		expect(receivedCommands).toContain('setoption name UCI_LimitStrength value false');
+		expect(receivedCommands).toContain('setoption name MultiPV value 3');
+		expect(analysis.bestMove).toBe('e2e4');
+		expect(analysis.lines).toHaveLength(3);
+		expect(analysis.lines[0].pvMoves).toEqual(['e2e4', 'e7e5', 'g1f3']);
+		expect(analysis.lines[1].move).toBe('d2d4');
+		expect(analysis.lines[2].scoreCp).toBe(15);
 
 		engine.dispose();
 	});

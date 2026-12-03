@@ -6,6 +6,7 @@ export interface CandidateMove {
 	scoreCp: number;
 	mateIn: number | null;
 	move: string;
+	pvMoves?: string[];
 }
 
 export interface EngineMoveResult {
@@ -14,12 +15,24 @@ export interface EngineMoveResult {
 	mateIn: number | null;
 }
 
+export interface AnalyzeOptions {
+	multiPv?: number;
+	depth?: number;
+	movetimeMs?: number;
+}
+
+export interface PositionAnalysis {
+	bestMove: string;
+	lines: CandidateMove[];
+}
+
 const BESTMOVE_RE = /^bestmove\s+([a-h][1-8][a-h][1-8][qrbn]?)/;
 const INFO_DEPTH_RE = /\bdepth\s+(\d+)/;
 const INFO_MULTIPV_RE = /\bmultipv\s+(\d+)/;
 const INFO_SCORE_CP_RE = /\bscore\s+cp\s+(-?\d+)/;
 const INFO_SCORE_MATE_RE = /\bscore\s+mate\s+(-?\d+)/;
-const INFO_PV_RE = /\bpv\s+([a-h][1-8][a-h][1-8][qrbn]?)/;
+const INFO_PV_TAIL_RE = /\bpv\s+(.+)$/;
+const UCI_MOVE_TOKEN_RE = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
 
 export function parseBestMove(line: string): string | null {
 	const match = BESTMOVE_RE.exec(line.trim());
@@ -28,8 +41,15 @@ export function parseBestMove(line: string): string | null {
 
 export function parseInfoLine(line: string): CandidateMove | null {
 	if (!line.startsWith('info ')) return null;
-	const pvMatch = INFO_PV_RE.exec(line);
-	if (!pvMatch) return null;
+	const pvTailMatch = INFO_PV_TAIL_RE.exec(line);
+	if (!pvTailMatch) return null;
+
+	const pvMoves: string[] = [];
+	for (const token of pvTailMatch[1].trim().split(/\s+/)) {
+		if (!UCI_MOVE_TOKEN_RE.test(token)) break;
+		pvMoves.push(token);
+	}
+	if (pvMoves.length === 0) return null;
 
 	const depthMatch = INFO_DEPTH_RE.exec(line);
 	const multipvMatch = INFO_MULTIPV_RE.exec(line);
@@ -48,7 +68,8 @@ export function parseInfoLine(line: string): CandidateMove | null {
 		depth: depthMatch ? Number(depthMatch[1]) : 1,
 		scoreCp,
 		mateIn,
-		move: pvMatch[1],
+		move: pvMoves[0],
+		pvMoves,
 	};
 }
 
@@ -288,52 +309,97 @@ export class StockfishWorkerEngine {
 		}
 	}
 
+	private async runSearch(
+		fen: string,
+		depth: number,
+		movetimeMs: number,
+	): Promise<{ bestMove: string; candidates: CandidateMove[] }> {
+		if (!this.worker) {
+			throw new Error('Stockfish worker is unavailable');
+		}
+
+		const candidatesByPv = new Map<number, CandidateMove>();
+		this.activeSearchDrain = new Promise<void>((resolve) => {
+			this.resolveActiveSearchDrain = resolve;
+		});
+
+		const rawBest = await new Promise<string>((resolve, reject) => {
+			const timeout = setTimeout(() => {
+				this.listeners.delete(onLine);
+				this.worker?.postMessage('stop');
+				this.finishActiveSearchDrain();
+				reject(new Error('Stockfish search timed out'));
+			}, Math.max(6000, movetimeMs * 8));
+
+			const onLine = (line: string) => {
+				const info = parseInfoLine(line);
+				if (info) {
+					const existing = candidatesByPv.get(info.multipv);
+					if (!existing || info.depth >= existing.depth) {
+						candidatesByPv.set(info.multipv, info);
+					}
+					return;
+				}
+				const best = parseBestMove(line);
+				if (best) {
+					this.listeners.delete(onLine);
+					clearTimeout(timeout);
+					this.finishActiveSearchDrain();
+					resolve(best);
+				}
+			};
+
+			this.listeners.add(onLine);
+			this.worker!.postMessage(`position fen ${fen}`);
+			this.worker!.postMessage(`go depth ${depth} movetime ${movetimeMs}`);
+		});
+
+		const candidates = [...candidatesByPv.values()].sort((a, b) => a.multipv - b.multipv);
+		return { bestMove: rawBest, candidates };
+	}
+
 	async computeMove(fen: string, rival: ChessRival): Promise<EngineMoveResult> {
 		return this.enqueue(async () => {
 			await this.drainActiveSearch();
 			await this.applyRivalConfig(rival);
+			const { bestMove, candidates } = await this.runSearch(
+				fen,
+				rival.engine.depth,
+				rival.engine.movetimeMs,
+			);
+			return selectMoveForRival(rival, candidates, bestMove);
+		});
+	}
+
+	/**
+	 * Evaluates a position at full strength with configurable MultiPV lines.
+	 */
+	async analyzePosition(fen: string, options: AnalyzeOptions = {}): Promise<PositionAnalysis> {
+		const multiPv = Math.max(1, Math.min(5, options.multiPv ?? 3));
+		const depth = options.depth ?? 12;
+		const movetimeMs = options.movetimeMs ?? 350;
+
+		return this.enqueue(async () => {
+			await this.drainActiveSearch();
+			await this.ensureWorker();
 			if (!this.worker) {
 				throw new Error('Stockfish worker is unavailable');
 			}
 
-			const candidatesByPv = new Map<number, CandidateMove>();
-			this.activeSearchDrain = new Promise<void>((resolve) => {
-				this.resolveActiveSearchDrain = resolve;
-			});
+			const analysisKey = `__analysis__${multiPv}`;
+			if (this.currentRivalId !== analysisKey) {
+				this.worker.postMessage('setoption name Skill Level value 20');
+				this.worker.postMessage('setoption name UCI_LimitStrength value false');
+				this.worker.postMessage(`setoption name MultiPV value ${multiPv}`);
+				await this.waitForReady();
+				this.currentRivalId = analysisKey;
+			}
 
-			const rawBest = await new Promise<string>((resolve, reject) => {
-				const timeout = setTimeout(() => {
-					this.listeners.delete(onLine);
-					this.worker?.postMessage('stop');
-					reject(new Error('Stockfish search timed out'));
-				}, Math.max(6000, rival.engine.movetimeMs * 8));
-
-				const onLine = (line: string) => {
-					const info = parseInfoLine(line);
-					if (info) {
-						const existing = candidatesByPv.get(info.multipv);
-						if (!existing || info.depth >= existing.depth) {
-							candidatesByPv.set(info.multipv, info);
-						}
-						return;
-					}
-					const best = parseBestMove(line);
-					if (best) {
-						this.listeners.delete(onLine);
-						clearTimeout(timeout);
-						this.finishActiveSearchDrain();
-						resolve(best);
-					}
-				};
-
-				this.listeners.add(onLine);
-				this.worker!.postMessage(`position fen ${fen}`);
-				this.worker!.postMessage(
-					`go depth ${rival.engine.depth} movetime ${rival.engine.movetimeMs}`,
-				);
-			});
-
-			return selectMoveForRival(rival, [...candidatesByPv.values()], rawBest);
+			const { bestMove, candidates } = await this.runSearch(fen, depth, movetimeMs);
+			return {
+				bestMove: candidates[0]?.move ?? bestMove,
+				lines: candidates,
+			};
 		});
 	}
 
