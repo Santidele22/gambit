@@ -14,6 +14,14 @@ import {
 	reviewLocalScar,
 	type LocalScar,
 } from './pgnClock';
+import { getRivalById } from '../chess/rivals';
+import {
+	buildBotCoachNote,
+	classifyMoveQuality,
+	computeAccuracyPct,
+	formatPvSan,
+	normalizeScoreFromWhite,
+} from './analysis';
 
 describe('study PGN clock parser and SM-2', () => {
 	it('extracts %clk timestamps, computes spent seconds, and flags rush moves', () => {
@@ -148,5 +156,75 @@ describe('study drills catalog integrity', () => {
 		expect(games[1].playerResult).toBe('win');
 		expect(games[1].terminationLabel).toBe('Jaque mate');
 		expect(games[1].openingName).toBe('Italian Game Giuoco Piano');
+	});
+});
+
+describe('study game review classification, PV formatting, and bot coach', () => {
+	it('normalizes Stockfish centipawn and mate scores to White perspective', () => {
+		expect(normalizeScoreFromWhite(120, null, 'w')).toBe(120);
+		expect(normalizeScoreFromWhite(120, null, 'b')).toBe(-120);
+		expect(normalizeScoreFromWhite(null, 2, 'w')).toBe(10000);
+		expect(normalizeScoreFromWhite(null, 2, 'b')).toBe(-10000);
+		expect(normalizeScoreFromWhite(null, -3, 'b')).toBe(10000);
+	});
+
+	it('classifies move quality by centipawn loss and best-move match', () => {
+		expect(classifyMoveQuality(40, 35, 'w', 'e2e4', 'e2e4')).toBe('best');
+		expect(classifyMoveQuality(40, 10, 'w', 'd2d4', 'e2e4')).toBe('good');
+		expect(classifyMoveQuality(50, -30, 'w', 'a2a3', 'e2e4')).toBe('inaccuracy');
+		expect(classifyMoveQuality(50, -130, 'w', 'f2f3', 'e2e4')).toBe('mistake');
+		expect(classifyMoveQuality(50, -300, 'w', 'g2g4', 'e2e4')).toBe('blunder');
+		// Black losing 300cp means White eval went from -50 to +250
+		expect(classifyMoveQuality(-50, 250, 'b', 'f7f6', 'e7e5')).toBe('blunder');
+	});
+
+	it('computes bounded accuracy percentages from centipawn losses', () => {
+		expect(computeAccuracyPct([])).toBe(100);
+		expect(computeAccuracyPct([0, 0, 5])).toBeGreaterThanOrEqual(98);
+		expect(computeAccuracyPct([0, 0, 5])).toBeLessThanOrEqual(100);
+		expect(computeAccuracyPct([300, 400])).toBeLessThan(35);
+		expect(computeAccuracyPct([2000])).toBeGreaterThanOrEqual(0);
+	});
+
+	it('formats UCI PV sequences into readable SAN moves from a FEN', () => {
+		const startFen = new Chess().fen();
+		expect(formatPvSan(startFen, ['e2e4', 'e7e5', 'g1f3', 'b8c6'], 3)).toEqual([
+			'e4',
+			'e5',
+			'Nf3',
+		]);
+		expect(formatPvSan(startFen, ['e2e4', 'invalid_move'], 4)).toEqual(['e4']);
+	});
+
+	it('builds Spanish bot coach notes for blunders, missed mates, and best moves', () => {
+		const faustino = getRivalById('faustino');
+		const santi = getRivalById('santi');
+
+		const blunderNote = buildBotCoachNote({
+			rival: faustino,
+			fenBefore: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2',
+			fenAfter: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2',
+			playedSan: 'f6?',
+			bestMoveUci: 'b8c6',
+			lines: [{ multipv: 1, depth: 12, scoreCp: 320, mateIn: null, move: 'b8c6', pvMoves: ['b8c6', 'f1b5'] }],
+			quality: 'blunder',
+			evalDropCp: 310,
+		});
+		expect(blunderNote.tone).toBe('blunder');
+		expect(blunderNote.bestMoveSan).toBe('Nc6');
+		expect(blunderNote.explanation).toContain('Nc6');
+
+		const bestNote = buildBotCoachNote({
+			rival: santi,
+			fenBefore: new Chess().fen(),
+			fenAfter: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1',
+			playedSan: 'e4',
+			bestMoveUci: 'e2e4',
+			lines: [{ multipv: 1, depth: 12, scoreCp: 30, mateIn: null, move: 'e2e4', pvMoves: ['e2e4', 'e7e5'] }],
+			quality: 'best',
+			evalDropCp: 0,
+		});
+		expect(bestNote.tone).toBe('praise');
+		expect(bestNote.headline.length).toBeGreaterThan(0);
 	});
 });
