@@ -17,9 +17,29 @@ import {
 	type BoardArrow,
 } from '../../features/chess/annotations';
 import { detectOpeningName } from '../../features/chess/openings';
-import { getRivalById } from '../../features/chess/rivals';
+import {
+	DEFAULT_RIVAL_ID,
+	RIVALS,
+	RIVAL_CATEGORIES,
+	getRivalById,
+	type RivalId,
+} from '../../features/chess/rivals';
 import { playChessSound } from '../../features/chess/sound';
-import { StockfishWorkerEngine } from '../../features/chess/uci';
+import { StockfishWorkerEngine, type CandidateMove } from '../../features/chess/uci';
+import {
+	QUALITY_META,
+	buildBotCoachNote,
+	classifyMoveQuality,
+	computeAccuracyPct,
+	computeEvalDropCp,
+	formatPvSan,
+	normalizeScoreFromWhite,
+	uciToSan,
+	type BotCoachNote,
+	type GameReviewSummary,
+	type MoveQuality,
+	type PlyReview,
+} from '../../features/study/analysis';
 import {
 	DRILL_LEVELS,
 	ENDGAME_DRILLS,
@@ -134,6 +154,78 @@ export const StudyStudio: Component = () => {
 	const [pgnMeta, setPgnMeta] = createSignal<PgnMetadata | null>(null);
 	const [plyIndex, setPlyIndex] = createSignal(-1);
 	const [evalInfo, setEvalInfo] = createSignal<EvalSummary | null>(null);
+	const [selectedRivalId, setSelectedRivalId] = createSignal<RivalId>(DEFAULT_RIVAL_ID);
+	const [liveAnalysis, setLiveAnalysis] = createSignal(true);
+	const [liveBusy, setLiveBusy] = createSignal(false);
+	const [liveRawLines, setLiveRawLines] = createSignal<CandidateMove[]>([]);
+	const [gameReview, setGameReview] = createSignal<GameReviewSummary | null>(null);
+	const [reviewBusy, setReviewBusy] = createSignal(false);
+	const [reviewProgress, setReviewProgress] = createSignal<{ done: number; total: number }>({
+		done: 0,
+		total: 0,
+	});
+	const [sparringActive, setSparringActive] = createSignal(false);
+	const [sparringColor, setSparringColor] = createSignal<'w' | 'b'>('w');
+	const [sparringBusy, setSparringBusy] = createSignal(false);
+	const [sparringMoves, setSparringMoves] = createSignal<string[]>([]);
+	let reviewAbort = false;
+	let liveTimer: number | null = null;
+	let liveSeq = 0;
+
+	const selectedRival = createMemo(() => getRivalById(selectedRivalId()));
+
+	const liveLinesView = createMemo(() => {
+		const fen = boardState().fen;
+		const turn = boardState().turn;
+		return liveRawLines().map((line) => {
+			const formatted = formatEvalFromWhite(line.scoreCp, line.mateIn, turn);
+			const pvSan = formatPvSan(fen, line.pvMoves ?? [line.move], 5);
+			return {
+				multipv: line.multipv,
+				scoreText: formatted.scoreText,
+				whitePct: formatted.whitePct,
+				pvSan,
+				firstMoveUci: line.move,
+			};
+		});
+	});
+
+	const currentReviewedPly = createMemo<PlyReview | null>(() => {
+		const rev = gameReview();
+		const idx = plyIndex();
+		if (!rev || idx < 0) return null;
+		return rev.plies[idx] ?? null;
+	});
+
+	const coachNote = createMemo<BotCoachNote | null>(() => {
+		if (tab() !== 'analisis') return null;
+		const rival = selectedRival();
+		const reviewed = currentReviewedPly();
+		const list = plies();
+		if (reviewed && !sparringActive() && list[reviewed.plyIndex]) {
+			const ply = list[reviewed.plyIndex];
+			return buildBotCoachNote({
+				rival,
+				fenBefore: ply.fenBefore,
+				fenAfter: ply.fenAfter,
+				playedSan: ply.san,
+				bestMoveUci: reviewed.bestMoveUci,
+				lines: reviewed.lines,
+				quality: reviewed.quality,
+				evalDropCp: reviewed.evalDropCp,
+			});
+		}
+		const lines = liveRawLines();
+		if (lines.length === 0) return null;
+		const fen = boardState().fen;
+		return buildBotCoachNote({
+			rival,
+			fenBefore: fen,
+			fenAfter: fen,
+			bestMoveUci: lines[0].move,
+			lines,
+		});
+	});
 	const [scars, setScars] = createSignal<LocalScar[]>([]);
 	const [scarNote, setScarNote] = createSignal('');
 	const [chessComUser, setChessComUser] = createSignal('');
@@ -297,6 +389,8 @@ export const StudyStudio: Component = () => {
 		onCleanup(() => {
 			window.removeEventListener('keydown', onKeyDown);
 			if (visionTimer !== null) window.clearInterval(visionTimer);
+			if (liveTimer !== null) window.clearTimeout(liveTimer);
+			reviewAbort = true;
 			engine?.dispose();
 		});
 	});
@@ -324,6 +418,9 @@ export const StudyStudio: Component = () => {
 			setSelectedSq(null);
 			setHintArrow(null);
 			setEvalInfo(null);
+			setGameReview(null);
+			setSparringActive(false);
+			setSparringMoves([]);
 			setPosVersion((v) => v + 1);
 			setStatusMsg(msg);
 		} catch {
@@ -339,6 +436,10 @@ export const StudyStudio: Component = () => {
 		setSelectedSq(null);
 		setHintArrow(null);
 		setEvalInfo(null);
+		setGameReview(null);
+		setLiveRawLines([]);
+		setSparringActive(false);
+		setSparringMoves([]);
 		setPosVersion((v) => v + 1);
 		setStatusMsg('Tablero reiniciado a la posición inicial.');
 	};
@@ -352,8 +453,27 @@ export const StudyStudio: Component = () => {
 		}
 		setPlyIndex(idx);
 		setSelectedSq(null);
-		setHintArrow(null);
-		setEvalInfo(null);
+		setSparringActive(false);
+		setSparringMoves([]);
+		const rev = gameReview()?.plies[idx];
+		if (rev) {
+			const from = rev.bestMoveUci.slice(0, 2) as Square;
+			const to = rev.bestMoveUci.slice(2, 4) as Square;
+			setHintArrow(
+				rev.quality === 'inaccuracy' || rev.quality === 'mistake' || rev.quality === 'blunder'
+					? { from, to, color: 'green' }
+					: null,
+			);
+			const formatted = formatEvalFromWhite(rev.evalAfterWhiteCp, rev.mateIn, 'w');
+			setEvalInfo({
+				scoreText: formatted.scoreText,
+				whitePct: formatted.whitePct,
+				bestMove: rev.bestMoveSan,
+			});
+		} else {
+			setHintArrow(null);
+			setEvalInfo(null);
+		}
 		setPosVersion((v) => v + 1);
 	};
 
@@ -371,9 +491,10 @@ export const StudyStudio: Component = () => {
 			}
 			setPgnMeta(meta);
 			setPlies(parsed);
+			setGameReview(null);
 			jumpToPly(parsed.length - 1);
 			setStatusMsg(
-				`PGN cargado (${parsed.length} medias jugadas). Usá ← y → para recorrer la partida.`,
+				`PGN cargado (${parsed.length} medias jugadas). Podés analizar la partida o usar ← y →.`,
 			);
 		} catch {
 			setStatusMsg('No se pudo parsear el PGN. Pegá un PGN estándar de Chess.com o Lichess.');
@@ -393,23 +514,258 @@ export const StudyStudio: Component = () => {
 		setHintBusy(true);
 		try {
 			const sf = ensureEngine();
+			const fen = chess.fen();
 			const turn = chess.turn();
-			const res = await sf.computeMove(chess.fen(), getRivalById('kasparov'));
-			const from = res.move.slice(0, 2) as Square;
-			const to = res.move.slice(2, 4) as Square;
+			const analysis = await sf.analyzePosition(fen, { multiPv: 3, depth: 12, movetimeMs: 320 });
+			const top = analysis.lines[0];
+			const bestUci = top?.move ?? analysis.bestMove;
+			const from = bestUci.slice(0, 2) as Square;
+			const to = bestUci.slice(2, 4) as Square;
 			setHintArrow({ from, to, color: 'green' });
-			const formatted = formatEvalFromWhite(res.scoreCp, res.mateIn, turn);
+			setLiveRawLines(analysis.lines);
+			const formatted = formatEvalFromWhite(top?.scoreCp ?? 0, top?.mateIn ?? null, turn);
+			const bestSan = uciToSan(fen, bestUci);
 			setEvalInfo({
 				scoreText: formatted.scoreText,
 				whitePct: formatted.whitePct,
-				bestMove: `${from}→${to}`,
+				bestMove: bestSan,
 			});
-			setStatusMsg(`Stockfish (${formatted.scoreText}): mejor jugada ${from} → ${to}`);
+			setStatusMsg(`Stockfish (${formatted.scoreText}): mejor jugada ${bestSan}`);
 		} catch {
 			setStatusMsg('Stockfish no pudo calcular la evaluación en esta posición.');
 		} finally {
 			setHintBusy(false);
 		}
+	};
+
+	// Live MultiPV analysis when stepping or playing in Análisis tab
+	createEffect(() => {
+		const isAnalisis = tab() === 'analisis';
+		const enabled = liveAnalysis();
+		const reviewing = reviewBusy();
+		const sparring = sparringBusy();
+		const state = boardState();
+
+		if (!isAnalisis || !enabled || reviewing || sparring) {
+			return;
+		}
+		if (state.isCheckmate || state.isDraw) {
+			setLiveRawLines([]);
+			return;
+		}
+
+		const seq = ++liveSeq;
+		if (liveTimer !== null) window.clearTimeout(liveTimer);
+		liveTimer = window.setTimeout(() => {
+			setLiveBusy(true);
+			void ensureEngine()
+				.analyzePosition(state.fen, { multiPv: 3, depth: 11, movetimeMs: 260 })
+				.then((analysis) => {
+					if (seq !== liveSeq) return;
+					setLiveRawLines(analysis.lines);
+					const top = analysis.lines[0];
+					if (top) {
+						const formatted = formatEvalFromWhite(top.scoreCp, top.mateIn, state.turn);
+						setEvalInfo({
+							scoreText: formatted.scoreText,
+							whitePct: formatted.whitePct,
+							bestMove: uciToSan(state.fen, top.move),
+						});
+					}
+				})
+				.catch(() => {
+					// Ignore superseded or transient worker errors.
+				})
+				.finally(() => {
+					if (seq === liveSeq) setLiveBusy(false);
+				});
+		}, 180);
+	});
+
+	const runGameReview = async () => {
+		const list = plies();
+		if (list.length === 0 || reviewBusy()) return;
+		reviewAbort = false;
+		setReviewBusy(true);
+		setReviewProgress({ done: 0, total: list.length });
+		setStatusMsg(`Analizando partida (${list.length} medias jugadas) con Stockfish…`);
+
+		try {
+			const sf = ensureEngine();
+			const startFen = list[0].fenBefore;
+			let prevAnalysis = await sf.analyzePosition(startFen, { multiPv: 2, depth: 10, movetimeMs: 180 });
+			let prevEvalWhite = normalizeScoreFromWhite(
+				prevAnalysis.lines[0]?.scoreCp ?? 0,
+				prevAnalysis.lines[0]?.mateIn ?? null,
+				'w',
+			);
+
+			const reviewedPlies: PlyReview[] = [];
+			const whiteLosses: number[] = [];
+			const blackLosses: number[] = [];
+			const emptyCounts = (): Record<MoveQuality, number> => ({
+				best: 0,
+				good: 0,
+				inaccuracy: 0,
+				mistake: 0,
+				blunder: 0,
+			});
+			const counts = { w: emptyCounts(), b: emptyCounts() };
+
+			for (let i = 0; i < list.length; i++) {
+				if (reviewAbort) break;
+				const ply = list[i];
+				const afterTurn = ply.color === 'w' ? 'b' : 'w';
+				const afterAnalysis = await sf.analyzePosition(ply.fenAfter, {
+					multiPv: 2,
+					depth: 10,
+					movetimeMs: 180,
+				});
+				if (reviewAbort) break;
+
+				const topAfter = afterAnalysis.lines[0];
+				const evalAfterWhite = normalizeScoreFromWhite(
+					topAfter?.scoreCp ?? 0,
+					topAfter?.mateIn ?? null,
+					afterTurn,
+				);
+				const bestBeforeUci = prevAnalysis.lines[0]?.move ?? prevAnalysis.bestMove;
+				const quality = classifyMoveQuality(
+					prevEvalWhite,
+					evalAfterWhite,
+					ply.color,
+					ply.uci,
+					bestBeforeUci,
+				);
+				const evalDropCp =
+					ply.uci === bestBeforeUci
+						? 0
+						: computeEvalDropCp(prevEvalWhite, evalAfterWhite, ply.color);
+
+				if (ply.color === 'w') whiteLosses.push(evalDropCp);
+				else blackLosses.push(evalDropCp);
+				counts[ply.color][quality] += 1;
+
+				reviewedPlies.push({
+					plyIndex: i,
+					san: ply.san,
+					uci: ply.uci,
+					color: ply.color,
+					evalAfterWhiteCp: evalAfterWhite,
+					mateIn: topAfter?.mateIn ?? null,
+					evalDropCp,
+					bestMoveUci: bestBeforeUci,
+					bestMoveSan: uciToSan(ply.fenBefore, bestBeforeUci),
+					quality,
+					lines: prevAnalysis.lines,
+				});
+
+				prevAnalysis = afterAnalysis;
+				prevEvalWhite = evalAfterWhite;
+				setReviewProgress({ done: i + 1, total: list.length });
+			}
+
+			if (!reviewAbort && reviewedPlies.length === list.length) {
+				const summary: GameReviewSummary = {
+					whiteAccuracy: computeAccuracyPct(whiteLosses),
+					blackAccuracy: computeAccuracyPct(blackLosses),
+					counts,
+					plies: reviewedPlies,
+				};
+				setGameReview(summary);
+				setStatusMsg(
+					`Revisión completa · Blancas ${summary.whiteAccuracy}% · Negras ${summary.blackAccuracy}%`,
+				);
+				jumpToPly(plyIndex());
+			} else {
+				setStatusMsg('Revisión detenida.');
+			}
+		} catch {
+			setStatusMsg('Error al analizar la partida con Stockfish.');
+		} finally {
+			setReviewBusy(false);
+		}
+	};
+
+	const stopGameReview = () => {
+		reviewAbort = true;
+		engine?.stop();
+	};
+
+	const jumpToNextIssue = () => {
+		const rev = gameReview();
+		if (!rev) return;
+		const isIssue = (q: MoveQuality) => q === 'inaccuracy' || q === 'mistake' || q === 'blunder';
+		const current = plyIndex();
+		const after = rev.plies.find((p) => p.plyIndex > current && isIssue(p.quality));
+		const wrapped = after ?? rev.plies.find((p) => isIssue(p.quality));
+		if (wrapped) {
+			jumpToPly(wrapped.plyIndex);
+			setStatusMsg(`${QUALITY_META[wrapped.quality].label}: ${wrapped.san} (mejor: ${wrapped.bestMoveSan})`);
+		} else {
+			setStatusMsg('¡No se detectaron imprecisiones ni errores en esta partida!');
+		}
+	};
+
+	const triggerBotSparringMove = async () => {
+		if (!sparringActive() || chess.isGameOver()) return;
+		const rival = selectedRival();
+		setSparringBusy(true);
+		try {
+			const reply = await ensureEngine().computeMove(chess.fen(), rival);
+			if (!sparringActive()) return;
+			const rf = reply.move.slice(0, 2) as Square;
+			const rt = reply.move.slice(2, 4) as Square;
+			const rp = reply.move.length === 5 ? reply.move[4] : undefined;
+			const botMove = chess.move({ from: rf, to: rt, promotion: rp });
+			if (botMove) {
+				setSparringMoves((m) => [...m, botMove.san]);
+				setPosVersion((v) => v + 1);
+				playChessSound(botMove.captured ? 'capture' : 'move', false);
+				if (chess.isCheckmate()) setStatusMsg(`¡Jaque mate de ${rival.shortName}!`);
+				else if (chess.isDraw()) setStatusMsg('Tablas en la variante.');
+				else setStatusMsg(`${rival.shortName} jugó ${botMove.san}. Tu turno.`);
+			}
+		} catch {
+			setStatusMsg(`${rival.shortName} no pudo responder en esta posición.`);
+		} finally {
+			setSparringBusy(false);
+		}
+	};
+
+	const startSparringHere = (color?: 'w' | 'b') => {
+		const chosenColor = color ?? chess.turn();
+		setSparringColor(chosenColor);
+		setSparringMoves([]);
+		setSparringActive(true);
+		setHintArrow(null);
+		const rival = selectedRival();
+		setStatusMsg(`Sparring activo vs ${rival.shortName} (${rival.elo}). Jugás con ${chosenColor === 'w' ? 'Blancas' : 'Negras'}.`);
+		if (chess.turn() !== chosenColor && !chess.isGameOver()) {
+			void triggerBotSparringMove();
+		}
+	};
+
+	const undoSparringMove = () => {
+		if (!sparringActive() || sparringMoves().length === 0) return;
+		chess.undo();
+		if (chess.turn() !== sparringColor() && sparringMoves().length > 1) {
+			chess.undo();
+			setSparringMoves((m) => m.slice(0, -2));
+		} else {
+			setSparringMoves((m) => m.slice(0, -1));
+		}
+		setSelectedSq(null);
+		setPosVersion((v) => v + 1);
+	};
+
+	const exitSparringToGame = () => {
+		setSparringActive(false);
+		setSparringMoves([]);
+		if (plies().length > 0) {
+			jumpToPly(plyIndex());
+		}
+		setStatusMsg('Volviste al análisis de la posición.');
 	};
 
 	const saveCurrentAsScar = async () => {
@@ -678,6 +1034,22 @@ export const StudyStudio: Component = () => {
 					return;
 				}
 
+				if (tab() === 'analisis' && sparringActive() && !chess.isGameOver()) {
+					setSparringMoves((m) => [...m, move.san]);
+					if (chess.isCheckmate()) {
+						setStatusMsg('¡Jaque mate! Ganaste la variante.');
+						return;
+					}
+					if (chess.isDraw()) {
+						setStatusMsg('Tablas en la variante.');
+						return;
+					}
+					if (chess.turn() !== sparringColor()) {
+						void triggerBotSparringMove();
+					}
+					return;
+				}
+
 				if ((activeEndgame() || activeOpening()) && !chess.isGameOver()) {
 					const rival = activeEndgame() ? getRivalById('anand') : getRivalById('morphy');
 					try {
@@ -883,8 +1255,20 @@ export const StudyStudio: Component = () => {
 					<Show when={tab() === 'analisis'}>
 						<div class="space-y-4">
 							<div class="flex flex-wrap items-center justify-between gap-2">
-								<h2 class="font-mincho text-lg font-semibold">Análisis libre</h2>
-								<div class="flex gap-1.5 font-mono text-[11px]">
+								<h2 class="font-mincho text-lg font-semibold">Análisis con Bot</h2>
+								<div class="flex flex-wrap gap-1.5 font-mono text-[11px]">
+									<button
+										type="button"
+										onClick={() => setLiveAnalysis((v) => !v)}
+										class={`rounded-[3px] border px-2.5 py-1 ${
+											liveAnalysis()
+												? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-400'
+												: 'border-border text-muted-foreground hover:border-aka'
+										}`}
+										title="Evaluar automáticamente cada posición"
+									>
+										{liveAnalysis() ? (liveBusy() ? 'Vivo…' : 'Vivo ON') : 'Vivo OFF'}
+									</button>
 									<button
 										type="button"
 										onClick={() => void requestHint()}
@@ -903,11 +1287,97 @@ export const StudyStudio: Component = () => {
 								</div>
 							</div>
 
+							{/* Bot / Coach & Sparring selector */}
+							<div class="space-y-2 rounded-[3px] border border-border bg-background/50 p-3 font-mono text-xs">
+								<div class="flex flex-wrap items-center justify-between gap-2">
+									<label class="flex items-center gap-2 text-[11px] text-muted-foreground">
+										<span>Bot / Coach:</span>
+										<select
+											value={selectedRivalId()}
+											onChange={(e) => setSelectedRivalId(e.currentTarget.value as RivalId)}
+											class="rounded-[3px] border border-border bg-background px-2 py-1 text-xs text-foreground"
+										>
+											<For each={RIVAL_CATEGORIES}>
+												{(cat) => (
+													<optgroup label={`${cat.label} (${cat.eloRange})`}>
+														<For each={RIVALS.filter((r) => r.category === cat.id)}>
+															{(r) => (
+																<option value={r.id}>
+																	{r.shortName} ({r.elo})
+																</option>
+															)}
+														</For>
+													</optgroup>
+												)}
+											</For>
+										</select>
+									</label>
+
+									<Show
+										when={sparringActive()}
+										fallback={
+											<div class="flex items-center gap-1">
+												<button
+													type="button"
+													onClick={() => startSparringHere()}
+													class="rounded-[3px] border border-aka bg-aka/10 px-2.5 py-1 text-[11px] text-aka hover:bg-aka hover:text-[#fdfbf5]"
+												>
+													Jugar desde acá
+												</button>
+												<button
+													type="button"
+													onClick={() => startSparringHere(boardState().turn === 'w' ? 'b' : 'w')}
+													class="rounded-[3px] border border-border px-2 py-1 text-[10px] text-muted-foreground hover:border-aka"
+													title="Jugar con el bando contrario al turno actual"
+												>
+													{boardState().turn === 'w' ? 'vs B' : 'vs N'}
+												</button>
+											</div>
+										}
+									>
+										<div class="flex items-center gap-1.5">
+											<button
+												type="button"
+												onClick={undoSparringMove}
+												disabled={sparringBusy() || sparringMoves().length === 0}
+												class="rounded-[3px] border border-border px-2 py-1 text-[10.5px] hover:border-aka disabled:opacity-40"
+											>
+												Deshacer
+											</button>
+											<button
+												type="button"
+												onClick={exitSparringToGame}
+												class="rounded-[3px] border border-aka/50 bg-aka/10 px-2 py-1 text-[10.5px] text-aka hover:bg-aka hover:text-[#fdfbf5]"
+											>
+												Salir sparring
+											</button>
+										</div>
+									</Show>
+								</div>
+
+								<Show when={sparringActive()}>
+									<div class="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2 text-[11px]">
+										<span class="text-emerald-400">
+											Sparring vs {selectedRival().shortName} · Jugás con{' '}
+											{sparringColor() === 'w' ? 'Blancas' : 'Negras'}
+											{sparringBusy() ? ' · pensando…' : ''}
+										</span>
+										<Show when={sparringMoves().length > 0}>
+											<span class="text-[10.5px] text-muted-foreground">
+												Variante: {sparringMoves().join(' ')}
+											</span>
+										</Show>
+									</div>
+								</Show>
+							</div>
+
 							<Show when={evalInfo()}>
 								{(ev) => (
 									<div class="space-y-1.5 rounded-[3px] border border-border bg-background/60 p-2.5 font-mono text-xs">
 										<div class="flex items-center justify-between">
-											<span class="text-[10.5px] uppercase text-muted-foreground">Evaluación Stockfish</span>
+											<span class="text-[10.5px] uppercase text-muted-foreground">
+												Evaluación Stockfish {liveBusy() ? '· calculando…' : ''}
+											</span>
 											<span class="font-semibold text-foreground">
 												{ev().scoreText} · mejor: <span class="text-aka">{ev().bestMove}</span>
 											</span>
@@ -918,6 +1388,61 @@ export const StudyStudio: Component = () => {
 												style={{ width: `${ev().whitePct}%` }}
 											/>
 										</div>
+										<Show when={liveLinesView().length > 0}>
+											<div class="space-y-1 pt-1">
+												<For each={liveLinesView()}>
+													{(line) => (
+														<button
+															type="button"
+															onClick={() => {
+																const uci = line.firstMoveUci;
+																if (uci.length >= 4) {
+																	setHintArrow({
+																		from: uci.slice(0, 2) as Square,
+																		to: uci.slice(2, 4) as Square,
+																		color: 'green',
+																	});
+																}
+															}}
+															class="flex w-full items-center gap-2 rounded-[2px] px-1.5 py-0.5 text-left text-[11px] hover:bg-secondary/60"
+														>
+															<span class="w-12 shrink-0 font-semibold text-aka">
+																{line.scoreText}
+															</span>
+															<span class="truncate text-muted-foreground">
+																{line.pvSan.join(' ')}
+															</span>
+														</button>
+													)}
+												</For>
+											</div>
+										</Show>
+									</div>
+								)}
+							</Show>
+
+							<Show when={coachNote()}>
+								{(note) => (
+									<div
+										class={`space-y-1 rounded-[3px] border p-3 font-mono text-xs ${
+											note().tone === 'blunder'
+												? 'border-aka/50 bg-aka/10'
+												: note().tone === 'warning'
+													? 'border-amber-400/40 bg-amber-400/10'
+													: note().tone === 'praise'
+														? 'border-emerald-500/40 bg-emerald-500/10'
+														: 'border-border bg-background/50'
+										}`}
+									>
+										<div class="flex items-center justify-between gap-2">
+											<span class="font-semibold text-foreground">{note().headline}</span>
+											<span class="rounded-[2px] border border-border bg-background/60 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+												{selectedRival().monogram} · {selectedRival().elo}
+											</span>
+										</div>
+										<p class="text-[11.5px] leading-relaxed text-foreground/90">
+											{note().explanation}
+										</p>
 									</div>
 								)}
 							</Show>
@@ -979,62 +1504,137 @@ export const StudyStudio: Component = () => {
 
 							<Show when={plies().length > 0}>
 								<div class="space-y-2 border-t border-border pt-3">
-									<div class="flex items-center justify-between font-mono text-[11px]">
+									<div class="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
 										<span>
 											Jugada {plyIndex() + 1} / {plies().length}
 										</span>
-										<div class="flex gap-1">
+										<div class="flex flex-wrap items-center gap-1">
+											<Show
+												when={reviewBusy()}
+												fallback={
+													<button
+														type="button"
+														onClick={() => void runGameReview()}
+														class="rounded-[2px] border border-aka bg-aka/10 px-2 py-0.5 text-aka hover:bg-aka hover:text-[#fdfbf5]"
+													>
+														Analizar partida
+													</button>
+												}
+											>
+												<button
+													type="button"
+													onClick={stopGameReview}
+													class="rounded-[2px] border border-aka bg-aka px-2 py-0.5 text-[#fdfbf5]"
+												>
+													Detener ({reviewProgress().done}/{reviewProgress().total})
+												</button>
+											</Show>
+											<Show when={gameReview()}>
+												<button
+													type="button"
+													onClick={jumpToNextIssue}
+													class="rounded-[2px] border border-border px-2 py-0.5 hover:border-aka"
+												>
+													Siguiente error
+												</button>
+											</Show>
 											<button type="button" onClick={() => jumpToPly(-1)} class="rounded-[2px] border border-border px-2 py-0.5 hover:border-aka" title="Inicio">⏮</button>
 											<button type="button" onClick={() => jumpToPly(Math.max(-1, plyIndex() - 1))} class="rounded-[2px] border border-border px-2 py-0.5 hover:border-aka" title="Anterior">←</button>
 											<button type="button" onClick={() => jumpToPly(Math.min(plies().length - 1, plyIndex() + 1))} class="rounded-[2px] border border-border px-2 py-0.5 hover:border-aka" title="Siguiente">→</button>
 											<button type="button" onClick={() => jumpToPly(plies().length - 1)} class="rounded-[2px] border border-border px-2 py-0.5 hover:border-aka" title="Final">⏭</button>
 										</div>
 									</div>
+
+									<Show when={gameReview()}>
+										{(rev) => (
+											<div class="grid grid-cols-2 gap-2 rounded-[3px] border border-border bg-background/50 p-2 font-mono text-[10.5px]">
+												<div>
+													<div class="font-semibold text-foreground">
+														Blancas · {rev().whiteAccuracy}%
+													</div>
+													<div class="text-muted-foreground">
+														?! {rev().counts.w.inaccuracy} · ? {rev().counts.w.mistake} · ?? {rev().counts.w.blunder}
+													</div>
+												</div>
+												<div>
+													<div class="font-semibold text-foreground">
+														Negras · {rev().blackAccuracy}%
+													</div>
+													<div class="text-muted-foreground">
+														?! {rev().counts.b.inaccuracy} · ? {rev().counts.b.mistake} · ?? {rev().counts.b.blunder}
+													</div>
+												</div>
+											</div>
+										)}
+									</Show>
+
 									<div class="max-h-56 overflow-y-auto rounded-[3px] border border-border bg-background/40 font-mono text-xs">
 										<For each={plyPairs()}>
-											{(pair) => (
-												<div class="grid grid-cols-[32px_1fr_1fr] items-center border-b border-border/40 px-2 py-1 last:border-b-0 odd:bg-secondary/25">
-													<span class="text-[10.5px] text-muted-foreground">{pair.number}.</span>
-													<button
-														type="button"
-														onClick={() => jumpToPly(pair.whiteIdx)}
-														title={pair.white?.spentSec !== null && pair.white?.spentSec !== undefined ? `Tiempo: ${pair.white.spentSec}s` : undefined}
-														class={`flex items-center justify-between rounded-[2px] px-1.5 py-0.5 text-left ${
-															plyIndex() === pair.whiteIdx
-																? 'bg-aka text-[#fdfbf5] font-semibold'
-																: 'text-foreground hover:bg-secondary/60'
-														}`}
-													>
-														<span>{pair.white?.san ?? ''}</span>
-														<Show when={pair.white?.spentSec !== null && pair.white?.spentSec !== undefined}>
-															<span class={`text-[9.5px] ${plyIndex() === pair.whiteIdx ? 'text-[#fdfbf5]/80' : 'text-muted-foreground/75'}`}>
-																{pair.white?.spentSec}s
-															</span>
-														</Show>
-													</button>
-													<Show when={pair.black} fallback={<span />}>
-														{(b) => (
-															<button
-																type="button"
-																onClick={() => jumpToPly(pair.blackIdx)}
-																title={b().spentSec !== null ? `Tiempo: ${b().spentSec}s` : undefined}
-																class={`flex items-center justify-between rounded-[2px] px-1.5 py-0.5 text-left ${
-																	plyIndex() === pair.blackIdx
-																		? 'bg-aka text-[#fdfbf5] font-semibold'
-																		: 'text-foreground hover:bg-secondary/60'
-																}`}
-															>
-																<span>{b().san}</span>
-																<Show when={b().spentSec !== null}>
-																	<span class={`text-[9.5px] ${plyIndex() === pair.blackIdx ? 'text-[#fdfbf5]/80' : 'text-muted-foreground/75'}`}>
-																		{b().spentSec}s
-																	</span>
+											{(pair) => {
+												const wRev = () => gameReview()?.plies[pair.whiteIdx];
+												const bRev = () => gameReview()?.plies[pair.blackIdx];
+												return (
+													<div class="grid grid-cols-[32px_1fr_1fr] items-center border-b border-border/40 px-2 py-1 last:border-b-0 odd:bg-secondary/25">
+														<span class="text-[10.5px] text-muted-foreground">{pair.number}.</span>
+														<button
+															type="button"
+															onClick={() => jumpToPly(pair.whiteIdx)}
+															title={pair.white?.spentSec !== null && pair.white?.spentSec !== undefined ? `Tiempo: ${pair.white.spentSec}s` : undefined}
+															class={`flex items-center justify-between gap-1 rounded-[2px] px-1.5 py-0.5 text-left ${
+																plyIndex() === pair.whiteIdx
+																	? 'bg-aka text-[#fdfbf5] font-semibold'
+																	: 'text-foreground hover:bg-secondary/60'
+															}`}
+														>
+															<span class="flex items-center gap-1">
+																<span>{pair.white?.san ?? ''}</span>
+																<Show when={wRev()}>
+																	{(r) => (
+																		<span class={`rounded-[2px] border px-1 text-[9px] ${QUALITY_META[r().quality].badgeClass}`}>
+																			{QUALITY_META[r().quality].symbol}
+																		</span>
+																	)}
 																</Show>
-															</button>
-														)}
-													</Show>
-												</div>
-											)}
+															</span>
+															<Show when={pair.white?.spentSec !== null && pair.white?.spentSec !== undefined}>
+																<span class={`text-[9.5px] ${plyIndex() === pair.whiteIdx ? 'text-[#fdfbf5]/80' : 'text-muted-foreground/75'}`}>
+																	{pair.white?.spentSec}s
+																</span>
+															</Show>
+														</button>
+														<Show when={pair.black} fallback={<span />}>
+															{(b) => (
+																<button
+																	type="button"
+																	onClick={() => jumpToPly(pair.blackIdx)}
+																	title={b().spentSec !== null ? `Tiempo: ${b().spentSec}s` : undefined}
+																	class={`flex items-center justify-between gap-1 rounded-[2px] px-1.5 py-0.5 text-left ${
+																		plyIndex() === pair.blackIdx
+																			? 'bg-aka text-[#fdfbf5] font-semibold'
+																			: 'text-foreground hover:bg-secondary/60'
+																	}`}
+																>
+																	<span class="flex items-center gap-1">
+																		<span>{b().san}</span>
+																		<Show when={bRev()}>
+																			{(r) => (
+																				<span class={`rounded-[2px] border px-1 text-[9px] ${QUALITY_META[r().quality].badgeClass}`}>
+																					{QUALITY_META[r().quality].symbol}
+																				</span>
+																			)}
+																		</Show>
+																	</span>
+																	<Show when={b().spentSec !== null}>
+																		<span class={`text-[9.5px] ${plyIndex() === pair.blackIdx ? 'text-[#fdfbf5]/80' : 'text-muted-foreground/75'}`}>
+																			{b().spentSec}s
+																		</span>
+																	</Show>
+																</button>
+															)}
+														</Show>
+													</div>
+												);
+											}}
 										</For>
 									</div>
 								</div>
